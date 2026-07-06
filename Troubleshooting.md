@@ -1,0 +1,383 @@
+# Troubleshooting
+
+Common problems and fixes.
+
+## API health check fails
+
+Run:
+
+```bash
+curl http://localhost:3000/health
+```
+
+Expected:
+
+```json
+{
+  "status": "ok"
+}
+```
+
+If it fails:
+
+- Check API container logs: `bun run docker:logs` or `tokenpanel logs -f`.
+- Confirm MongoDB is running.
+- Confirm `JWT_SECRET` is set.
+- Confirm `MONGODB_URI` and `MONGODB_DB` are correct.
+- Confirm MongoDB replica set is initiated.
+
+## API exits on boot with JWT_SECRET error
+
+Symptom:
+
+```text
+JWT_SECRET not set. Add it to .env (random 32+ char string).
+```
+
+Fix:
+
+```bash
+bun -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+Set result as:
+
+```text
+JWT_SECRET=<generated-secret>
+```
+
+Restart API.
+
+Do not rotate production `JWT_SECRET` casually. It also derives provider API-key encryption.
+
+## MongoDB migration failed
+
+API runs pre-deploy migrations before serving traffic. If migration fails:
+
+- Confirm MongoDB is reachable.
+- Confirm MongoDB is running as a replica set.
+- Check migration logs.
+- Run `tokenpanel doctor` in production.
+- Run `cd packages/db && bun run db:status` from a checkout.
+
+For local Docker:
+
+```bash
+bun run docker:logs
+bun run docker:restart
+```
+
+If local data is disposable:
+
+```bash
+bun run docker:reset
+```
+
+This wipes the local MongoDB volume.
+
+## Mongo transaction errors
+
+TokenPanel billing settlement uses MongoDB transactions. Transactions require a replica set.
+
+Docker Compose starts MongoDB as a single-node replica set automatically.
+
+For non-Docker local dev:
+
+```bash
+mongod --replSet rs0
+mongosh --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
+```
+
+## First-run signup returns setup_already_complete
+
+`POST /admin/auth/signup` only works when zero users exist.
+
+Use login:
+
+```bash
+curl http://localhost:3000/admin/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"..."}'
+```
+
+For local disposable data, reset Docker:
+
+```bash
+bun run docker:reset
+```
+
+## Login returns too_many_attempts
+
+Login throttle is active.
+
+Response includes:
+
+```http
+Retry-After: <seconds>
+```
+
+Wait before retrying. Check credentials before retrying repeatedly.
+
+## Public API returns unauthorized
+
+Response:
+
+```json
+{
+  "error": "unauthorized"
+}
+```
+
+Check:
+
+- Header is exactly `Authorization: Bearer tp_live_...`.
+- Full key was saved from creation response.
+- Key status is `active`.
+- Key was not revoked.
+- No extra whitespace in token.
+- You are not using admin JWT on `/v1/*`.
+- You are not using customer API key on `/admin/*`.
+
+Remember: full customer API key is shown once. Later Management API responses only show prefix.
+
+## Public API returns forbidden
+
+Response:
+
+```json
+{
+  "error": "forbidden"
+}
+```
+
+Common causes:
+
+- Customer status is `suspended` or `closed`.
+- Customer referenced by API key no longer exists.
+
+Fix:
+
+- Check customer status in admin panel or `GET /admin/customers/:id`.
+- Set status to `active` if appropriate.
+
+## Public API returns model_not_found
+
+OpenAI-compatible example:
+
+```json
+{
+  "error": {
+    "code": "model_not_found",
+    "message": "Model 'default-chat' not found or inactive"
+  }
+}
+```
+
+Check:
+
+- Requested `model` is TokenPanel alias, not upstream model ID.
+- Model exists in active organization.
+- Model `active` is true.
+- You are using customer API key from same organization.
+
+List visible models:
+
+```bash
+curl "$BASE/v1/models" \
+  -H "Authorization: Bearer $CUSTOMER_API_KEY"
+```
+
+## Public API returns model_not_allowed
+
+Cause: API key model whitelist does not include requested alias.
+
+Fix:
+
+- Add alias to `modelWhitelist`.
+- Or set `modelWhitelist` to empty array to allow all active org models.
+
+## Public API returns insufficient_balance
+
+Cause: preflight estimated spend exceeds customer balance.
+
+Fix:
+
+- Top up customer balance.
+- Lower `max_tokens` or `max_completion_tokens`.
+- Reduce model price.
+- Use cheaper model alias.
+- Check customer balance currency matches model currency.
+
+## Public API returns currency_mismatch
+
+Cause: customer balance currency differs from model currency.
+
+Fix:
+
+- Top up or adjust customer balance in model currency.
+- Or change model currency/pricing to match your billing policy.
+
+## Public API returns rate_limited
+
+Response includes details:
+
+```json
+{
+  "retryAfterSeconds": 60,
+  "dimension": "tokens",
+  "cap": 100000,
+  "current": 99000,
+  "windowSeconds": 86400
+}
+```
+
+Fix:
+
+- Wait for `Retry-After`.
+- Increase plan limit.
+- Change customer plan.
+- Reduce prompt size or completion cap.
+- Use a different key/customer only if that matches your business rules.
+
+## Public API returns all_providers_failed
+
+Cause: every active provider entry failed.
+
+Check:
+
+- Provider API key is valid.
+- Provider `baseUrl` is correct.
+- Upstream model ID exists on that provider.
+- Provider is active.
+- Model entry is active.
+- Upstream provider has quota.
+- Network can reach upstream provider.
+
+For OpenAI-compatible providers, base URL usually ends in `/v1`.
+
+For Anthropic-compatible providers, base URL usually ends in `/v1`.
+
+## Public API returns no_active_entries
+
+Cause: model exists, but no active provider entries are configured.
+
+Fix:
+
+- Add an entry with `POST /admin/models/:id/entries`.
+- Or reactivate at least one existing entry.
+
+## Provider discovery fails
+
+Endpoint:
+
+```text
+GET /admin/providers/:id/discover-models
+```
+
+Common causes:
+
+- Wrong `sdkType`.
+- Wrong `baseUrl`.
+- Invalid upstream API key.
+- Provider has no `/models` endpoint.
+- Upstream provider blocks request.
+
+Fix:
+
+- Test provider key directly against upstream.
+- Confirm `baseUrl`.
+- Confirm adapter: `GET /admin/providers/adapters`.
+- Check API logs for upstream status and body excerpt.
+
+## Admin route returns forbidden
+
+Cause:
+
+- Current active organization role is `member`.
+- Endpoint requires `admin`.
+
+Fix:
+
+- Switch to organization where user is admin.
+- Ask org admin to invite/update role.
+
+Check organizations:
+
+```bash
+curl "$BASE/admin/organizations" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+Switch:
+
+```bash
+curl "$BASE/admin/organizations/switch" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"organizationId":"66f..."}'
+```
+
+Use returned token for future calls.
+
+## Admin route returns unauthorized after org switch
+
+Use the new JWT returned by `POST /admin/organizations/switch`. Old token remains scoped to previous active organization.
+
+## API returns HTML for a missing route
+
+Browser navigations may receive admin SPA fallback when `Accept: text/html`.
+
+API clients should send:
+
+```http
+Accept: application/json
+```
+
+Then missing routes return:
+
+```json
+{
+  "error": "not_found"
+}
+```
+
+## CORS failure in browser
+
+If admin and API are on different origins, set:
+
+```text
+CORS_ORIGINS=https://admin.example.com
+```
+
+For multiple origins:
+
+```text
+CORS_ORIGINS=https://admin.example.com,https://ops.example.com
+```
+
+Restart API after changing env.
+
+## Streaming response stalls behind reverse proxy
+
+TokenPanel sets:
+
+```http
+X-Accel-Buffering: no
+```
+
+If streaming still buffers:
+
+- Check reverse proxy buffering settings.
+- Disable response buffering for `/v1/chat/completions` and `/v1/messages`.
+- Use `curl -N` to verify stream from origin.
+
+## Anthropic image input does not work with an upstream provider
+
+The public route accepts Anthropic image blocks and converts them internally. Upstream compatibility depends on selected provider adapter and provider expectations.
+
+Fix:
+
+- Use text-only request to verify base path.
+- Confirm model supports image input.
+- Test image request directly with upstream provider.
+- Prefer OpenAI-compatible image content for OpenAI-compatible provider entries.

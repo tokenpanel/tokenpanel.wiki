@@ -1,0 +1,233 @@
+# Data Formats
+
+This page defines common shapes used across public and management APIs.
+
+## IDs
+
+Stored MongoDB object IDs are returned as strings in API JSON where possible.
+
+Examples:
+
+```json
+"66f4c0cf0c2a8e1a2b908777"
+```
+
+Some management responses may include Mongo-shaped values depending on route. Treat IDs as opaque strings.
+
+## Dates
+
+Dates are ISO 8601 strings in JSON responses unless returned from a raw Mongo shape.
+
+Example:
+
+```json
+"2026-01-01T00:00:00.000Z"
+```
+
+Date query parameters should use ISO 8601 strings:
+
+```text
+from=2026-01-01T00%3A00%3A00.000Z
+to=2026-02-01T00%3A00%3A00.000Z
+```
+
+## Money
+
+Money uses integer minor units plus ISO currency code. No floats.
+
+```json
+{
+  "amountMinor": 2500,
+  "currency": "USD"
+}
+```
+
+Examples:
+
+- USD 25.00 -> `2500`
+- USD 0.01 -> `1`
+- JPY 500 -> `500`
+
+Currency codes must be uppercase ISO 4217 strings like `USD`.
+
+## Token price schedule
+
+Model pricing uses integer minor units per 1,000,000 tokens.
+
+```json
+{
+  "inputMinorPerMillion": 300,
+  "outputMinorPerMillion": 1200,
+  "reasoningMinorPerMillion": 1200,
+  "cacheReadMinorPerMillion": 30,
+  "cacheWriteMinorPerMillion": 300,
+  "inputAudioMinorPerMillion": 1000,
+  "outputAudioMinorPerMillion": 2000
+}
+```
+
+Example:
+
+- `$3.00 / 1M input tokens` -> `inputMinorPerMillion: 300`
+- `$12.00 / 1M output tokens` -> `outputMinorPerMillion: 1200`
+
+Required:
+
+- `inputMinorPerMillion`
+- `outputMinorPerMillion`
+
+Optional:
+
+- `reasoningMinorPerMillion`
+- `cacheReadMinorPerMillion`
+- `cacheWriteMinorPerMillion`
+- `inputAudioMinorPerMillion`
+- `outputAudioMinorPerMillion`
+
+## Model limits
+
+```json
+{
+  "context": 128000,
+  "input": 128000,
+  "output": 4096
+}
+```
+
+Required:
+
+- `context`
+
+Optional:
+
+- `input`
+- `output`
+
+`output` is used as the preflight completion cap when a public OpenAI-compatible request omits `max_tokens` or `max_completion_tokens`. If neither request nor model supplies an output cap, TokenPanel uses a default cap of 4096 for preflight estimation.
+
+## Modalities
+
+```json
+{
+  "input": ["text", "image"],
+  "output": ["text"]
+}
+```
+
+Allowed values:
+
+- `text`
+- `image`
+- `audio`
+- `video`
+- `pdf`
+
+## Model capabilities
+
+```json
+{
+  "reasoning": true,
+  "toolCall": true,
+  "structuredOutput": true,
+  "temperature": true,
+  "attachment": false
+}
+```
+
+Fields:
+
+- `reasoning` - model supports reasoning or thinking mode.
+- `toolCall` - model supports tool/function calling.
+- `structuredOutput` - model supports structured responses.
+- `temperature` - model accepts temperature control.
+- `attachment` - model supports attachments or non-text input.
+
+## Model status
+
+Allowed values:
+
+- `alpha`
+- `beta`
+- `deprecated`
+- `ga`
+
+## Rate-limit rule
+
+```json
+{
+  "id": "daily-token-cap",
+  "windowSeconds": 86400,
+  "dimension": "tokens",
+  "capValue": 1000000,
+  "scope": "customer",
+  "scopeTarget": null,
+  "currency": null,
+  "active": true
+}
+```
+
+Fields:
+
+- `id` - stable rule ID. Optional on create; generated if omitted.
+- `windowSeconds` - rolling window length in seconds. Max 31536000.
+- `dimension` - `tokens`, `requests`, or `spend_minor`.
+- `capValue` - positive cap in the selected dimension.
+- `scope` - `customer`, `plan`, `model`, or `endpoint`.
+- `scopeTarget` - model alias or endpoint path for scoped rules.
+- `currency` - required by convention for spend limits.
+- `active` - inactive rules are ignored.
+
+Common windows:
+
+- 1 hour: `3600`
+- 5 hours: `18000`
+- 1 day: `86400`
+- 1 week: `604800`
+- 30 days: `2592000`
+
+## Customer statuses
+
+Allowed values:
+
+- `active`
+- `suspended`
+- `closed`
+
+Only `active` customers can use public API keys.
+
+## API key statuses
+
+Allowed values:
+
+- `active`
+- `revoked`
+
+Only `active` keys can call `/v1/*`.
+
+## User roles
+
+Allowed values:
+
+- `admin`
+- `member`
+
+Role is attached to the user's membership in the active organization.
+
+## Provider SDK types
+
+Allowed built-in values:
+
+- `openai-compatible`
+- `anthropic-compatible`
+
+Future plugin values follow:
+
+```text
+plugin:<id>
+```
+
+Example:
+
+```text
+plugin:my-provider
+```

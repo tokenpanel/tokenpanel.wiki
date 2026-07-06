@@ -1,0 +1,15 @@
+# TokenPanel Wiki
+
+- [Home](Home)
+- [Installation](Installation)
+- [Self-Hosting](Self-Hosting)
+- [API Overview](API-Overview)
+- [Data Formats](Data-Formats)
+- [OpenAI-Compatible API](OpenAI-Compatible-API)
+- [Anthropic-Compatible API](Anthropic-Compatible-API)
+- [Management API](Management-API)
+- [Billing and Rate Limits](Billing-and-Rate-Limits)
+- [Errors](Errors)
+- [Recipes](Recipes)
+- [Troubleshooting](Troubleshooting)
+- [Publishing to GitHub Wiki](Publishing-to-GitHub-Wiki)
