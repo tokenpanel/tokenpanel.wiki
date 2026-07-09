@@ -1,12 +1,12 @@
 # Errors
 
-TokenPanel has different error shapes for public OpenAI-compatible routes, public Anthropic-compatible routes, simple auth middleware failures, and Management API routes.
+TokenPanel has different error shapes for public OpenAI-compatible routes, public Anthropic-compatible routes, simple auth middleware failures, Management API routes (`/api/management/*`), and Admin API routes (`/admin/*`).
 
 ## Public auth errors
 
-Auth middleware runs before OpenAI/Anthropic route formatting.
+Auth middleware runs before OpenAI/Anthropic route formatting. It accepts both `tp_live_` customer keys and `tp_mgmt_` management keys.
 
-Missing, malformed, revoked, invalid, or throttled customer API key:
+Missing, malformed, revoked, invalid, or throttled API key:
 
 ```http
 401 Unauthorized
@@ -24,7 +24,7 @@ If throttled, response may include:
 Retry-After: 60
 ```
 
-Missing or inactive customer:
+Missing or inactive customer (customer-key path):
 
 ```http
 403 Forbidden
@@ -35,6 +35,8 @@ Missing or inactive customer:
   "error": "forbidden"
 }
 ```
+
+Management key missing required scope on a public route (for example `chat:write` for chat, or `models:read`/`chat:write` for model list) returns `403` inside the OpenAI or Anthropic error envelope with a missing-scope style message.
 
 ## OpenAI-compatible errors
 
@@ -151,9 +153,69 @@ Example:
 }
 ```
 
-## Management API errors
+## Management API errors (`/api/management/*`)
 
 Management routes generally return simple JSON:
+
+```json
+{
+  "error": "not_found"
+}
+```
+
+Auth failures (including customer keys used on management routes):
+
+```http
+401 Unauthorized
+```
+
+```json
+{
+  "error": "unauthorized"
+}
+```
+
+Missing scope:
+
+```http
+403 Forbidden
+```
+
+```json
+{
+  "error": "forbidden",
+  "reason": "missing_scope"
+}
+```
+
+When a non-zero opening balance is requested without `balances:write`, the response may also include `"scope": "balances:write"`.
+
+Common conflict/error codes:
+
+| Code | Status | When |
+| --- | --- | --- |
+| `duplicate_external_id_or_email` | 409 | Customer create/update collision in org |
+| `currency_mismatch` | 409 | Balance write currency differs from non-zero wallet |
+| `plan_not_found` | 404 | Subscribe with unknown plan |
+| `plan_not_active` | 409 | Subscribe to inactive plan |
+| `subscription_already_active` | 409 | Customer already has active subscription |
+| `insert_failed` | 500 | Unexpected insert failure |
+
+`currency_mismatch` includes:
+
+```json
+{
+  "error": "currency_mismatch",
+  "balanceCurrency": "USD",
+  "requestCurrency": "EUR"
+}
+```
+
+Validation failures typically return `400` from the route validator.
+
+## Admin API errors (`/admin/*`)
+
+Admin routes generally return simple JSON:
 
 ```json
 {
@@ -185,6 +247,16 @@ Some routes include more details:
 }
 ```
 
+Management key creation may return:
+
+```json
+{
+  "error": "prefix_collision"
+}
+```
+
+with status `503` if generation retries are exhausted (extremely rare).
+
 Validation may return `400` or `422` depending on route-specific validation handler.
 
 ## Common status codes
@@ -209,8 +281,10 @@ Examples:
 
 - missing bearer token
 - invalid admin JWT
-- invalid customer API key
-- revoked customer API key
+- invalid customer API key (`tp_live_`)
+- invalid management API key (`tp_mgmt_`)
+- revoked customer or management API key
+- customer key used on `/api/management/*`
 - invite password mismatch for existing user
 
 ### 402 Payment Required
@@ -230,6 +304,7 @@ Examples:
 
 - customer inactive
 - API key model whitelist blocks requested model
+- management key missing required scope
 - admin route requires `admin` role
 - user is not member of organization
 - user is not owner of organization being deleted
@@ -258,6 +333,8 @@ Examples:
 - deleting last model entry
 - organization not empty
 - customer already has active subscription
+- management balance currency mismatch
+- management plan not active
 
 ### 410 Gone
 
@@ -306,6 +383,8 @@ Examples:
 ### 503 Service Unavailable
 
 No active provider entries for requested model.
+
+Also used for extremely rare management-key `prefix_collision` on create.
 
 ## Retry guidance
 

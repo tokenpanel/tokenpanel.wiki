@@ -11,7 +11,7 @@ Use TokenPanel when you want to sell or operate AI access for customers without 
 - [API Overview](API-Overview) - public API surfaces, auth methods, base URLs, and compatibility notes.
 - [OpenAI-Compatible API](OpenAI-Compatible-API) - `/v1/models` and `/v1/chat/completions`.
 - [Anthropic-Compatible API](Anthropic-Compatible-API) - `/v1/messages`.
-- [Management API](Management-API) - supported operator automation endpoints for self-hosters.
+- [Management API](Management-API) - `/api/management/*` (management keys) and `/admin/*` (admin JWTs) for self-hosters.
 - [Billing and Rate Limits](Billing-and-Rate-Limits) - balance debits, usage records, fallback pricing, and 429 behavior.
 - [Errors](Errors) - error shapes and common status codes.
 - [Recipes](Recipes) - SDK examples and common setup flows.
@@ -19,15 +19,19 @@ Use TokenPanel when you want to sell or operate AI access for customers without 
 
 ## API surfaces
 
-TokenPanel exposes two supported API surfaces:
+TokenPanel exposes three supported API surfaces:
 
-1. Public customer API under `/v1/*`
+1. **Public customer API** under `/v1/*`
 
-   This is the API your customer-facing applications call. It uses customer API keys that start with `tp_live_`.
+   Customer-facing applications call this with customer API keys (`tp_live_...`). Management keys (`tp_mgmt_...`) with `chat:write` may also call chat endpoints; see [Management API](Management-API).
 
-2. Management API under `/admin/*`
+2. **Management API** under `/api/management/*`
 
-   This is for self-hosters and operators automating setup or administration. It uses admin user JWTs. It is not intended as an unauthenticated public customer API.
+   Server-to-server automation for customer lifecycle, balances, plans, usage, and model discovery. Uses management API keys (`tp_mgmt_...`) with fine-grained scopes. Create keys via the Admin API.
+
+3. **Admin API** under `/admin/*`
+
+   Full operator/admin panel control: auth, organizations, providers, models, plans, customer API keys, invites, and management-key lifecycle. Uses admin/member JWTs.
 
 Dashboard-only implementation details are intentionally not documented here. The wiki focuses on stable user-facing behavior.
 
@@ -38,7 +42,8 @@ Dashboard-only implementation details are intentionally not documented here. The
 - Model: customer-facing alias, such as `default-chat`, mapped to one or more provider entries.
 - Provider entry: one upstream model on one provider, with priority and optional price/cost overrides.
 - Customer: end-user account with balance, status, subscriptions, API keys, and usage.
-- Customer API key: bearer token used for `/v1/*` calls. Raw key is shown once on creation.
+- Customer API key: bearer token (`tp_live_...`) used for `/v1/*` calls. Raw key is shown once on creation.
+- Management API key: org-scoped bearer token (`tp_mgmt_...`) for `/api/management/*` and optional `/v1/*` automation. Scoped allow-list; raw key shown once.
 - Plan: subscription plan with included credit, included tokens, and rate-limit rules.
 - Usage record: append-only billable AI call record.
 - Balance adjustment: append-only ledger row for top-ups, refunds, adjustments, and usage debits.

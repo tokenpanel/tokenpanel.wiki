@@ -262,7 +262,14 @@ TokenPanel builds effective rules from:
 
 Rules are merged by `id`; customer override wins for the same ID.
 
-Current documented Management API exposes plan rate limits. Customer-limit override storage exists in the backend schema, but no stable operator endpoint is documented here for direct customer-limit management.
+Plan rate limits are configured through the Admin API (`/admin/plans`). Customer-limit override storage exists in the backend schema, but no stable operator endpoint is documented here for direct customer-limit management.
+
+### Management-key `/v1` billing
+
+When a management key (`tp_mgmt_...`) calls `/v1/chat/completions` or `/v1/messages`:
+
+- **With `customerEmail`** resolved to an active customer in the key's org: full preflight (balance + rate limits) and settlement debit that customer.
+- **Without `customerEmail`**: usage may still be recorded for audit; no customer balance debit and no rate-limit counter updates.
 
 ## 429 response
 

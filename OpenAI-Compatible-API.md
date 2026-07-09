@@ -14,11 +14,19 @@ Local dev:
 http://localhost:3000/v1
 ```
 
-Auth:
+Auth (customer applications):
 
 ```http
 Authorization: Bearer tp_live_your_customer_key
 ```
+
+Auth (server-to-server automation):
+
+```http
+Authorization: Bearer tp_mgmt_your_management_key
+```
+
+Management keys need `chat:write` for chat completions and `models:read` or `chat:write` for model list. See [Management API](Management-API#management-keys-on-public-v1).
 
 ## Supported endpoints
 
@@ -49,9 +57,10 @@ console.log(response.choices[0]?.message.content);
 
 ## GET /v1/models
 
-Lists active model aliases available to the authenticated customer API key.
+Lists active model aliases available to the authenticated principal.
 
-If the key has a model whitelist, only whitelisted aliases are returned. If the whitelist is empty, all active organization models are returned.
+- **Customer key (`tp_live_`)**: if the key has a model whitelist, only whitelisted aliases are returned. Empty whitelist means all active organization models.
+- **Management key (`tp_mgmt_`)**: requires `models:read` or `chat:write`. No per-key whitelist; all active organization models are returned.
 
 ### Request
 
@@ -85,8 +94,8 @@ Fields:
 
 ### Errors
 
-- `401` - missing, invalid, revoked, or throttled customer API key.
-- `403` - customer missing or not active.
+- `401` - missing, invalid, revoked, or throttled API key.
+- `403` - customer missing or not active (customer keys); missing management scope (management keys).
 
 ## POST /v1/chat/completions
 
@@ -132,6 +141,7 @@ Optional:
 - `response_format` - any JSON value. Forwarded to upstream adapter.
 - `reasoning_effort` - `low`, `medium`, or `high`.
 - `n` - accepted for schema compatibility, but TokenPanel currently returns one upstream response choice.
+- `customerEmail` - management keys only. Optional email of a customer in the key's organization. When set, that customer is billed and rate-limited. When omitted on a management key, the call is org-internal (audit only; no customer debit). Ignored for customer keys. Stripped before upstream.
 
 Only documented fields above are used by the public route. Unknown extra fields may parse but should not be relied on.
 

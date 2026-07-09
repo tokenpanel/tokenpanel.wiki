@@ -101,7 +101,7 @@ bun run db:migrate
 
 Production can run in one-port mode:
 
-- API routes under `/admin/*` and `/v1/*`.
+- API routes under `/admin/*`, `/api/management/*`, and `/v1/*`.
 - Admin SPA served by the API service.
 - Optional Caddy reverse proxy terminates HTTPS.
 

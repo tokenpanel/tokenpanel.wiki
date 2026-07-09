@@ -130,15 +130,53 @@ Response:
 
 Check:
 
-- Header is exactly `Authorization: Bearer tp_live_...`.
+- Header is exactly `Authorization: Bearer tp_live_...` (customer) or `tp_mgmt_...` (management automation).
 - Full key was saved from creation response.
 - Key status is `active`.
 - Key was not revoked.
 - No extra whitespace in token.
 - You are not using admin JWT on `/v1/*`.
-- You are not using customer API key on `/admin/*`.
+- You are not using customer API key on `/admin/*` or `/api/management/*`.
+- For management keys on chat routes, the key includes `chat:write`.
+- For management keys on `GET /v1/models`, the key includes `models:read` or `chat:write`.
 
-Remember: full customer API key is shown once. Later Management API responses only show prefix.
+Remember: full customer and management API keys are shown once. Later admin responses only show prefix.
+
+## Management API returns unauthorized
+
+```json
+{
+  "error": "unauthorized"
+}
+```
+
+Check:
+
+- Header is `Authorization: Bearer tp_mgmt_...` (not JWT, not `tp_live_`).
+- Key was created with `POST /admin/management-keys` and status is `active`.
+- Full secret was stored at create time.
+- You are calling `/api/management/*`, not `/admin/*`.
+
+## Management API returns missing_scope
+
+```json
+{
+  "error": "forbidden",
+  "reason": "missing_scope"
+}
+```
+
+The key is valid but lacks the scope for that route. Patch scopes:
+
+```bash
+curl "$BASE/admin/management-keys/$KEY_ID" \
+  -X PATCH \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "scopes": ["customers:read", "customers:write", "balances:write"] }'
+```
+
+Non-zero customer `startingBalance` also requires `balances:write` in addition to `customers:write`.
 
 ## Public API returns forbidden
 

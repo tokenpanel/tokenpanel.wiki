@@ -197,12 +197,28 @@ Only `active` customers can use public API keys.
 
 ## API key statuses
 
-Allowed values:
+Customer API keys (`tp_live_...`) and management API keys (`tp_mgmt_...`) share the same status values:
 
 - `active`
 - `revoked`
 
-Only `active` keys can call `/v1/*`.
+Only `active` keys can authenticate. Customer keys call `/v1/*`. Management keys call `/api/management/*` and, with scopes, may call `/v1/*`.
+
+## Management scopes
+
+Management API keys carry an explicit allow-list. Allowed values:
+
+- `models:read`
+- `customers:read`
+- `customers:write`
+- `balances:read`
+- `balances:write`
+- `usage:read`
+- `plans:read`
+- `subscriptions:write`
+- `chat:write`
+
+There are no wildcards. An empty `scopes` array authenticates but cannot access gated routes.
 
 ## User roles
 

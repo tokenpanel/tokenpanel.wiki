@@ -7,7 +7,7 @@
 - [Data Formats](Data-Formats)
 - [OpenAI-Compatible API](OpenAI-Compatible-API)
 - [Anthropic-Compatible API](Anthropic-Compatible-API)
-- [Management API](Management-API)
+- [Management and Admin APIs](Management-API)
 - [Billing and Rate Limits](Billing-and-Rate-Limits)
 - [Errors](Errors)
 - [Recipes](Recipes)

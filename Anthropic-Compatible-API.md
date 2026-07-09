@@ -14,11 +14,19 @@ Local dev:
 http://localhost:3000/v1
 ```
 
-Auth:
+Auth (customer applications):
 
 ```http
 Authorization: Bearer tp_live_your_customer_key
 ```
+
+Auth (server-to-server automation):
+
+```http
+Authorization: Bearer tp_mgmt_your_management_key
+```
+
+Management keys require `chat:write`. Optional body field `customerEmail` attributes billing to a customer in the key's organization. See [Management API](Management-API#management-keys-on-public-v1).
 
 ## Supported endpoint
 
@@ -87,6 +95,7 @@ Optional:
 - `stop_sequences` - array of strings.
 - `tools` - array.
 - `tool_choice` - any JSON value.
+- `customerEmail` - management keys only. Optional email of a customer in the key's organization for billing attribution. Ignored for customer keys. Stripped before upstream.
 
 Only documented fields above are used by the public route. Unknown extra fields may parse but should not be relied on.
 

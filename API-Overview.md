@@ -1,6 +1,6 @@
 # API Overview
 
-TokenPanel exposes public customer APIs and operator management APIs.
+TokenPanel exposes public customer APIs, a scoped server-to-server Management API, and an Admin API for full operator control.
 
 ## Base URLs
 
@@ -44,9 +44,30 @@ Endpoints:
 
 Customer API keys authenticate a customer, not an admin user. Public calls are billed to that customer.
 
-## Management API
+## Management API (`/api/management/*`)
 
-Use admin JWTs:
+Server-to-server automation with management API keys:
+
+```http
+Authorization: Bearer tp_mgmt_your_management_key
+```
+
+Keys are created by an admin via `POST /admin/management-keys`. Each key has an explicit scope allow-list (`customers:read`, `balances:write`, `chat:write`, and others). There are no wildcard scopes.
+
+Typical uses:
+
+- Create/update customers and change status
+- Top up balances and read ledger history
+- Lookup customers by email
+- List plans and assign subscriptions
+- Read usage summaries and model capabilities
+- Call `/v1/*` with `chat:write` (optional `customerEmail` attribution)
+
+Full reference: [Management API](Management-API).
+
+## Admin API (`/admin/*`)
+
+Use admin or member JWTs:
 
 ```http
 Authorization: Bearer <admin_jwt>
@@ -59,7 +80,7 @@ Admin JWTs come from:
 - `POST /admin/auth/accept-invite`
 - `POST /admin/organizations/switch`
 
-Management endpoints are for self-hosters and operator automation. They are not meant to be called directly by untrusted customer-facing frontends.
+Admin endpoints cover setup and full panel operations (providers, models, plans, invites, customer API keys, management keys). They are not meant to be called by untrusted customer-facing frontends.
 
 ## Content type
 
@@ -80,11 +101,13 @@ Content-Type: text/event-stream
 | Surface | Header | Credential | Used by |
 | --- | --- | --- | --- |
 | Public API | `Authorization: Bearer tp_live_...` | Customer API key | Customer applications |
-| Management API | `Authorization: Bearer <jwt>` | Admin/member JWT | Operators and automation |
+| Public API (automation) | `Authorization: Bearer tp_mgmt_...` | Management API key + `chat:write` | Server-to-server AI calls |
+| Management API | `Authorization: Bearer tp_mgmt_...` | Management API key + scopes | Customer lifecycle automation |
+| Admin API | `Authorization: Bearer <jwt>` | Admin/member JWT | Operators and admin panel |
 
 ## Public API auth behavior
 
-Invalid, missing, revoked, malformed, or throttled customer API keys return:
+Invalid, missing, revoked, malformed, or throttled customer or management API keys return:
 
 ```http
 401 Unauthorized
@@ -96,7 +119,9 @@ Invalid, missing, revoked, malformed, or throttled customer API keys return:
 }
 ```
 
-Missing or inactive customer returns:
+If throttled, response may include `Retry-After`.
+
+Missing or inactive customer (customer-key path) returns:
 
 ```http
 403 Forbidden
@@ -108,7 +133,36 @@ Missing or inactive customer returns:
 }
 ```
 
-## Management API auth behavior
+Management keys on `/v1/*` without required scopes (for example missing `chat:write`) return `403` with a missing-scope style error in the OpenAI or Anthropic error envelope.
+
+## Management API auth behavior (`/api/management/*`)
+
+Missing, invalid, revoked, or customer (`tp_live_`) keys return:
+
+```http
+401 Unauthorized
+```
+
+```json
+{
+  "error": "unauthorized"
+}
+```
+
+Valid management key missing a required scope returns:
+
+```http
+403 Forbidden
+```
+
+```json
+{
+  "error": "forbidden",
+  "reason": "missing_scope"
+}
+```
+
+## Admin API auth behavior (`/admin/*`)
 
 Missing or invalid admin JWT returns:
 
@@ -149,7 +203,7 @@ Admin-only endpoints return:
 
 ## Organization scoping
 
-Admin JWTs are scoped to the user's active organization.
+**Admin JWTs** are scoped to the user's active organization.
 
 A user can belong to multiple organizations. Role is per organization membership, not global. A user may be admin in one organization and member in another.
 
@@ -168,6 +222,8 @@ Content-Type: application/json
 ```
 
 Response includes a new JWT scoped to the selected organization.
+
+**Management API keys** are permanently bound to one organization at creation. Org ID always comes from the key, never from the request path or body.
 
 ## Model aliases
 

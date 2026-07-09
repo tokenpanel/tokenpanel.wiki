@@ -196,6 +196,103 @@ CUSTOMER_API_KEY="tp_live_..."
 
 The full key is shown once.
 
+## Create management API key
+
+Admin-only. Creates a `tp_mgmt_...` key for server-to-server automation.
+
+```bash
+curl "$BASE/admin/management-keys" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "billing-sync",
+    "scopes": [
+      "customers:read",
+      "customers:write",
+      "balances:read",
+      "balances:write",
+      "plans:read",
+      "subscriptions:write",
+      "usage:read",
+      "models:read"
+    ]
+  }'
+```
+
+Save response field `key` once:
+
+```bash
+MGMT_KEY="tp_mgmt_..."
+```
+
+Optional: add `"chat:write"` if this integration will call `/v1/chat/completions` or `/v1/messages`.
+
+List available scope metadata:
+
+```bash
+curl "$BASE/admin/management-keys/__scopes/meta" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+## Management API: lookup, create, top up
+
+```bash
+# Lookup by email (org-scoped)
+curl "$BASE/api/management/customers/lookup?email=customer%40example.com" \
+  -H "Authorization: Bearer $MGMT_KEY"
+
+# Create customer (zero balance needs customers:write only)
+curl "$BASE/api/management/customers" \
+  -H "Authorization: Bearer $MGMT_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Acme Customer",
+    "email": "customer@example.com",
+    "externalId": "cus_123"
+  }'
+
+CUSTOMER_ID="66f..."
+
+# Top up (balances:write)
+curl "$BASE/api/management/customers/$CUSTOMER_ID/balance" \
+  -H "Authorization: Bearer $MGMT_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amountMinor": 5000,
+    "currency": "USD",
+    "reason": "topup",
+    "note": "Invoice paid"
+  }'
+
+# Suspend
+curl "$BASE/api/management/customers/$CUSTOMER_ID/status" \
+  -H "Authorization: Bearer $MGMT_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "status": "suspended" }'
+```
+
+Creating with a non-zero `startingBalance` requires both `customers:write` and `balances:write`.
+
+## Management API: attributed /v1 chat
+
+Requires `chat:write` on the management key. `customerEmail` bills that customer inside the key's org.
+
+```bash
+curl "$BASE/v1/chat/completions" \
+  -H "Authorization: Bearer $MGMT_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "default-chat",
+    "customerEmail": "customer@example.com",
+    "messages": [
+      { "role": "user", "content": "Write a one-sentence product tagline." }
+    ],
+    "max_tokens": 128
+  }'
+```
+
+Omit `customerEmail` for org-internal/audit-only calls (no customer debit, no rate-limit counters).
+
 ## Call OpenAI-compatible API with curl
 
 ```bash
