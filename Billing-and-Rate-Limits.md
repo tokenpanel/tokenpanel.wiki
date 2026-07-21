@@ -19,19 +19,19 @@ TokenPanel tracks:
 - Price - what the customer is charged.
 - Margin - difference between price and cost.
 
-Money is always stored as integer minor units.
+Money is always stored as integer units.
 
 ## Price schedule
 
-Model and entry pricing use minor units per 1,000,000 tokens:
+Model and entry pricing use integer units per 1,000,000 tokens:
 
 ```json
 {
-  "inputMinorPerMillion": 300,
-  "outputMinorPerMillion": 1200,
-  "reasoningMinorPerMillion": 1200,
-  "cacheReadMinorPerMillion": 30,
-  "cacheWriteMinorPerMillion": 300
+  "inputUnitsPerMillion": 300,
+  "outputUnitsPerMillion": 1200,
+  "reasoningUnitsPerMillion": 1200,
+  "cacheReadUnitsPerMillion": 30,
+  "cacheWriteUnitsPerMillion": 300
 }
 ```
 
@@ -111,12 +111,14 @@ Settlement uses the actual entry that served the request.
 
 ## Settlement
 
-After a successful upstream response, TokenPanel writes these changes in one MongoDB transaction:
+Before calling upstream, TokenPanel may **reserve** estimated spend on the customer balance (`reservedUnits`). After a successful upstream response, TokenPanel settles in one MongoDB transaction:
 
 - Usage record.
-- Customer balance debit.
+- Customer balance debit (and release of the reservation).
 - Balance adjustment ledger row with reason `usage_debit`.
 - Rate-limit counter updates.
+
+If the client disconnects before commit, the reservation is released without billing.
 
 If settlement fails after upstream success, TokenPanel logs the failure for reconciliation. For non-streaming calls, settlement failure does not convert an already-successful upstream response into a 502. For streaming calls, settlement runs after the stream closes.
 
@@ -135,8 +137,8 @@ Usage records are append-only and include:
 - reasoning tokens
 - cache read/write tokens
 - total tokens
-- cost minor
-- price minor
+- cost units (`costUnits`)
+- price units (`priceUnits`)
 - currency
 - upstream request ID when available
 - HTTP status
@@ -171,10 +173,15 @@ Customer balance shape:
 
 ```json
 {
-  "amountMinor": 5000,
+  "amountUnits": 5000,
+  "reservedUnits": 0,
   "currency": "USD"
 }
 ```
+
+- `amountUnits` - prepaid balance ledger total.
+- `reservedUnits` - hold for in-flight generation. Released on successful settlement or cancel/abort before commit.
+- Available balance for preflight is `amountUnits - reservedUnits` (floored at 0).
 
 Balance checks require customer balance currency to match model currency.
 
@@ -192,8 +199,8 @@ OpenAI-compatible error:
     "message": "Insufficient balance to complete request",
     "type": "billing_error",
     "code": "insufficient_balance",
-    "balanceMinor": 100,
-    "requiredMinor": 250,
+    "balanceUnits": 100,
+    "requiredUnits": 250,
     "currency": "USD"
   }
 }
@@ -221,7 +228,7 @@ Rate limit rule:
 {
   "id": "daily-spend",
   "windowSeconds": 86400,
-  "dimension": "spend_minor",
+  "dimension": "spend_units",
   "capValue": 5000,
   "scope": "customer",
   "scopeTarget": null,
@@ -234,7 +241,7 @@ Dimensions:
 
 - `tokens` - total tokens.
 - `requests` - request count.
-- `spend_minor` - customer price in minor units.
+- `spend_units` - customer price charged, in currency integer units.
 
 Scopes:
 
@@ -257,7 +264,7 @@ Common values:
 
 TokenPanel builds effective rules from:
 
-- Active customer's active/trialing subscription plan rate limits.
+- Active customer's active subscription plan rate limits.
 - Customer-specific override rules stored in customer limits.
 
 Rules are merged by `id`; customer override wins for the same ID.

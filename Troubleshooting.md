@@ -10,11 +10,19 @@ Run:
 curl http://localhost:3000/health
 ```
 
-Expected:
+Expected when MongoDB is reachable:
 
 ```json
 {
   "status": "ok"
+}
+```
+
+If MongoDB is unreachable the API returns `503`:
+
+```json
+{
+  "status": "unavailable"
 }
 ```
 
@@ -176,7 +184,7 @@ curl "$BASE/admin/management-keys/$KEY_ID" \
   -d '{ "scopes": ["customers:read", "customers:write", "balances:write"] }'
 ```
 
-Non-zero customer `startingBalance` also requires `balances:write` in addition to `customers:write`.
+Customers always start at zero balance. Funding requires `balances:write` on `POST /api/management/customers/:id/balance` (or the admin balance endpoint). `startingBalance` on create is rejected.
 
 ## Public API returns forbidden
 
@@ -419,3 +427,21 @@ Fix:
 - Confirm model supports image input.
 - Test image request directly with upstream provider.
 - Prefer OpenAI-compatible image content for OpenAI-compatible provider entries.
+
+## Production config not applying
+
+Operator config is `/etc/tokenpanel/tokenpanel.yml`. Generated files under `/etc/tokenpanel/generated/` must not be edited by hand.
+
+After changing `tokenpanel.yml`:
+
+```bash
+tokenpanel config render
+tokenpanel restart
+```
+
+`tokenpanel update` re-renders config from the target release automatically. Check:
+
+```bash
+tokenpanel config status
+tokenpanel doctor
+```

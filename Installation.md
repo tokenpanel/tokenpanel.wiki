@@ -25,14 +25,15 @@ TokenPanel uses Bun only. Do not use npm, yarn, pnpm, or Node package scripts fo
 Run the installer on the server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tokenpanel/tokenpanel/refs/heads/main/manager/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/tokenpanel/tokenpanel/main/manager/install.sh | sudo bash
 ```
 
 Installer behavior:
 
 - Installs Docker if missing.
-- Clones TokenPanel into `/opt/tokenpanel`.
-- Stores config in `/etc/tokenpanel`.
+- Clones the stable `main` branch into `/opt/tokenpanel`.
+- Stores operator config in `/etc/tokenpanel/tokenpanel.yml`.
+- Renders generated deployment files under `/etc/tokenpanel/generated/`.
 - Stores MongoDB data, backups, and certificates in `/var/tokenpanel/shared`.
 - Runs an interactive setup wizard.
 - Creates a Docker-based production deployment.
@@ -58,12 +59,58 @@ sudo bin/tokenpanel-setup
 
 The setup wizard collects:
 
-- Domain
-- HTTPS mode
-- MongoDB credentials
-- App secrets
-- Admin/bootstrap settings
+- Domain and admin contact email
+- HTTPS / reverse-proxy mode (Caddy or direct)
+- MongoDB credentials and database name
+- JWT secret
+- Timezone and related deploy settings
 - Systemd service preference
+
+## Production configuration
+
+The only file operators should edit:
+
+```bash
+/etc/tokenpanel/tokenpanel.yml
+```
+
+Example:
+
+```yaml
+domain: panel.example.com
+adminEmail: admin@example.com
+timezone: UTC
+
+proxy:
+  mode: caddy
+  trustProxy: true
+  trustCloudflare: false
+
+database:
+  user: tokenpanel
+  password: change-me
+  name: tokenpanel
+
+api:
+  jwtSecret: change-me-to-a-long-random-secret
+```
+
+Apply changes:
+
+```bash
+tokenpanel config render
+tokenpanel restart
+```
+
+Generated artifacts (do not edit):
+
+```bash
+/etc/tokenpanel/generated/
+```
+
+Includes compose, env fragments, Caddyfile, and release metadata. Legacy `/etc/tokenpanel/.env` is auto-migrated to `tokenpanel.yml` when present.
+
+See [Self-Hosting](Self-Hosting) for backups, updates, migrations, and operator commands.
 
 ## Local development install
 
@@ -118,26 +165,26 @@ Then use:
 curl http://localhost:3000/health
 ```
 
-## Environment variables
+## Local environment variables
 
-Copy `.env.example` to `.env`.
+Copy `.env.example` to `.env` for local/Docker dev. Production operators should use `tokenpanel.yml` instead.
 
-Required:
+Required (local):
 
 - `MONGODB_URI` - MongoDB connection string for non-Docker local dev.
 - `MONGODB_DB` - database name.
-- `JWT_SECRET` - secret used for admin JWT signing and provider API-key encryption.
+- `JWT_SECRET` - secret used for admin JWT signing and provider API-key encryption (minimum 32 characters).
 
 Common:
 
 - `PORT` - API port, default `3000`.
-- `MONGO_USER` - Docker Mongo root username.
-- `MONGO_PASS` - Docker Mongo root password.
-- `MONGO_USER_URI` - URL-encoded Mongo username for Docker Compose.
-- `MONGO_PASS_URI` - URL-encoded Mongo password for Docker Compose.
+- `MONGO_USER` / `MONGO_PASS` - Docker Mongo root credentials.
+- `MONGO_USER_URI` / `MONGO_PASS_URI` - URL-encoded forms for Compose URIs.
 - `MONGO_HOST_PORT` - host MongoDB port, default `27017`.
 - `ADMIN_HOST_PORT` - host Vite admin port, default `5173`.
-- `CORS_ORIGINS` - comma-separated allowed origins for admin/API cross-origin deployments.
+- `CORS_ORIGINS` - comma-separated allowed origins for split-origin admin/API.
+- `TRUST_PROXY` / `TRUSTED_PROXIES` / `TRUST_CLOUDFLARE` - client IP resolution behind reverse proxies.
+- `PROVIDER_HTTP_TIMEOUT_MS` - default upstream HTTP timeout (ms).
 
 Generate a strong `JWT_SECRET`:
 
@@ -176,7 +223,7 @@ Response before any admin user exists:
 }
 ```
 
-Create first admin user:
+Create first admin user (no bootstrap secret required):
 
 ```bash
 curl http://localhost:3000/admin/auth/signup \
@@ -205,11 +252,23 @@ Health:
 curl http://localhost:3000/health
 ```
 
-Expected:
+Expected when MongoDB is reachable:
 
 ```json
 {
   "status": "ok"
+}
+```
+
+If MongoDB is unreachable:
+
+```http
+503
+```
+
+```json
+{
+  "status": "unavailable"
 }
 ```
 

@@ -107,8 +107,8 @@ curl "$BASE/admin/models" \
     },
     "status": "ga",
     "price": {
-      "inputMinorPerMillion": 300,
-      "outputMinorPerMillion": 1200
+      "inputUnitsPerMillion": 300,
+      "outputUnitsPerMillion": 1200
     },
     "currency": "USD"
   }'
@@ -129,8 +129,8 @@ curl "$BASE/admin/models/$MODEL_ID/entries" \
     "priority": 1,
     "active": true,
     "price": {
-      "inputMinorPerMillion": 300,
-      "outputMinorPerMillion": 1500
+      "inputUnitsPerMillion": 300,
+      "outputUnitsPerMillion": 1500
     }
   }'
 ```
@@ -144,6 +144,8 @@ Fallback behavior:
 
 ## Create customer
 
+Customers always start at zero balance. Credit funds with the balance endpoint after create.
+
 ```bash
 curl "$BASE/admin/customers" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -151,11 +153,7 @@ curl "$BASE/admin/customers" \
   -d '{
     "externalId": "cus_123",
     "name": "Acme Customer",
-    "email": "customer@example.com",
-    "startingBalance": {
-      "amountMinor": 5000,
-      "currency": "USD"
-    }
+    "email": "customer@example.com"
   }'
 ```
 
@@ -168,7 +166,7 @@ curl "$BASE/admin/customers/$CUSTOMER_ID/balance" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "amountMinor": 2500,
+    "amountUnits": 2500,
     "currency": "USD",
     "reason": "topup",
     "note": "Manual top-up"
@@ -198,7 +196,7 @@ The full key is shown once.
 
 ## Create management API key
 
-Admin-only. Creates a `tp_mgmt_...` key for server-to-server automation.
+Requires `management_keys:write`. Creates a `tp_mgmt_...` key for server-to-server automation. Actors may only grant scopes they hold panel permission for.
 
 ```bash
 curl "$BASE/admin/management-keys" \
@@ -227,21 +225,16 @@ MGMT_KEY="tp_mgmt_..."
 
 Optional: add `"chat:write"` if this integration will call `/v1/chat/completions` or `/v1/messages`.
 
-List available scope metadata:
+Scope values are defined in `@tokenpanel/contracts` (`MANAGEMENT_SCOPES`).
+
+## Management API: search, create, top up, suspend
 
 ```bash
-curl "$BASE/admin/management-keys/__scopes/meta" \
-  -H "Authorization: Bearer $ADMIN_TOKEN"
-```
-
-## Management API: lookup, create, top up
-
-```bash
-# Lookup by email (org-scoped)
-curl "$BASE/api/management/customers/lookup?email=customer%40example.com" \
+# Search customers (org-scoped; no dedicated email lookup route)
+curl "$BASE/api/management/customers?q=customer%40example.com" \
   -H "Authorization: Bearer $MGMT_KEY"
 
-# Create customer (zero balance needs customers:write only)
+# Create customer (always zero balance; needs customers:write)
 curl "$BASE/api/management/customers" \
   -H "Authorization: Bearer $MGMT_KEY" \
   -H "Content-Type: application/json" \
@@ -253,25 +246,23 @@ curl "$BASE/api/management/customers" \
 
 CUSTOMER_ID="66f..."
 
-# Top up (balances:write)
+# Top up (balances:write) — required after create to fund the account
 curl "$BASE/api/management/customers/$CUSTOMER_ID/balance" \
   -H "Authorization: Bearer $MGMT_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "amountMinor": 5000,
+    "amountUnits": 5000,
     "currency": "USD",
     "reason": "topup",
     "note": "Invoice paid"
   }'
 
-# Suspend
-curl "$BASE/api/management/customers/$CUSTOMER_ID/status" \
+# Suspend via PATCH
+curl -X PATCH "$BASE/api/management/customers/$CUSTOMER_ID" \
   -H "Authorization: Bearer $MGMT_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "status": "suspended" }'
 ```
-
-Creating with a non-zero `startingBalance` requires both `customers:write` and `balances:write`.
 
 ## Management API: attributed /v1 chat
 
@@ -393,13 +384,13 @@ curl "$BASE/admin/plans" \
   -d '{
     "name": "Starter",
     "price": {
-      "amountMinor": 2900,
+      "amountUnits": 2900,
       "currency": "USD"
     },
     "interval": "month",
     "intervalCount": 1,
     "includedCredit": {
-      "amountMinor": 1000,
+      "amountUnits": 1000,
       "currency": "USD"
     },
     "includedTokens": 1000000,
@@ -415,7 +406,7 @@ curl "$BASE/admin/plans" \
       {
         "id": "daily-spend",
         "windowSeconds": 86400,
-        "dimension": "spend_minor",
+        "dimension": "spend_units",
         "capValue": 5000,
         "scope": "customer",
         "currency": "USD",
@@ -430,7 +421,7 @@ curl "$BASE/admin/plans" \
 ```bash
 PLAN_ID="66f..."
 
-curl "$BASE/admin/customers/$CUSTOMER_ID/subscribe" \
+curl "$BASE/admin/customers/$CUSTOMER_ID/subscription" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{

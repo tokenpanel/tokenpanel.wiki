@@ -3,7 +3,7 @@
 TokenPanel exposes **two operator automation surfaces**:
 
 1. **Management API** under `/api/management/*` — server-to-server automation with **management API keys** (`tp_mgmt_...`) and fine-grained scopes.
-2. **Admin API** under `/admin/*` — full operator/admin panel control with **user JWTs** (admin or member roles).
+2. **Admin API** under `/admin/*` — full operator/admin panel control with **user JWTs** (admin or member roles, plus optional fine-grained panel permissions for members).
 
 Do not expose management keys or admin JWTs to untrusted client applications.
 
@@ -24,14 +24,14 @@ http://localhost:3000
 | Task | Surface | Auth |
 | --- | --- | --- |
 | First-run setup, login, invites, org switch | Admin API | Admin/member JWT |
-| Create providers, models, plans, customer API keys | Admin API | Admin JWT |
-| Create/revoke management keys | Admin API | Admin JWT |
+| Create providers, models, plans, customer API keys | Admin API | JWT + panel permissions (admin has all) |
+| Create/revoke management keys | Admin API | JWT + `management_keys:write` (scope grants limited by actor permissions) |
 | External system: create customers, top up, subscribe | Management API | `tp_mgmt_` key + scopes |
-| External system: list models, lookup customer by email, usage | Management API | `tp_mgmt_` key + scopes |
+| External system: list models, customers, usage | Management API | `tp_mgmt_` key + scopes |
 | Call `/v1/chat/completions` or `/v1/messages` as automation | Public API | `tp_mgmt_` key + `chat:write` (optional `customerEmail`) |
 | Customer-facing apps | Public API | `tp_live_` customer key |
 
-Provider, model, plan **writes**, user invites, and org membership remain **Admin JWT only**. The Management API deliberately does not expose those mutations.
+Provider, model, plan **writes**, user invites, and org membership remain on the **Admin API**. The Management API deliberately does not expose those mutations.
 
 ---
 
@@ -39,13 +39,15 @@ Provider, model, plan **writes**, user invites, and org membership remain **Admi
 
 Server-to-server operator automation. Every request is scoped to the organization bound to the management key. Organization ID is never taken from the request body or path for authorization — cross-org access is structurally impossible.
 
+Routes are mounted at `/api/management` (for example `GET /api/management/customers`).
+
 ## Auth
 
 ```http
 Authorization: Bearer tp_mgmt_your_management_key
 ```
 
-Create keys with `POST /admin/management-keys` (admin JWT). The full key is shown **once**.
+Create keys with `POST /admin/management-keys` (JWT with `management_keys:write`). The full key is shown **once**.
 
 Auth behavior:
 
@@ -59,21 +61,21 @@ Scopes are an explicit allow-list. There are **no wildcards**. Grant only what e
 
 | Scope | Group | Grants |
 | --- | --- | --- |
-| `models:read` | Models | List active models; read model capability/pricing DTO |
-| `customers:read` | Customers | List/lookup/get customers; read active subscription |
-| `customers:write` | Customers | Create/update customer; change status |
-| `balances:read` | Balances | Read balance and balance history; include `balance` on customer reads |
-| `balances:write` | Balances | Top up / adjust / refund; non-zero opening balance on create |
+| `models:read` | Models | List models (all or active); read model capability/pricing DTO |
+| `customers:read` | Customers | List/get customers; read subscription, limits, budgets |
+| `customers:write` | Customers | Create/update customer; close customer; change status via PATCH |
+| `balances:read` | Balances | Include `balance` on customer reads; read balance history |
+| `balances:write` | Balances | Top up / adjust / refund |
 | `usage:read` | Usage | Per-customer usage summary |
-| `plans:read` | Plans | List active subscription plans |
+| `plans:read` | Plans | List/get subscription plans |
 | `subscriptions:write` | Plans | Assign a plan (create active subscription) |
 | `chat:write` | Chat | Call `/v1/chat/completions` and `/v1/messages` with this key |
 
 Notes:
 
-- `customers:read` alone **redacts** the `balance` field on customer objects. Include `balances:read` to see balances on those responses, or call the dedicated balance endpoints.
-- Creating a customer with non-zero `startingBalance` requires **both** `customers:write` and `balances:write`.
-- List scopes metadata via admin: `GET /admin/management-keys/__scopes/meta`.
+- `customers:read` alone **redacts** the `balance` field on customer objects. Include `balances:read` to see balances.
+- New customers always start at **zero balance**. Credit funds after create with `POST .../balance` (`balances:write`). The create body does **not** accept `startingBalance`.
+- Scope definitions live in `@tokenpanel/contracts` (`MANAGEMENT_SCOPE_DEFINITIONS`). There is no `/admin/management-keys/__scopes/meta` endpoint; use the contract list or the admin UI.
 
 ## Models
 
@@ -81,9 +83,15 @@ Notes:
 
 Requires `models:read`.
 
-Lists **active** models in the key's organization, sorted by `aliasId`.
+Lists **all** models in the key's organization (active and inactive). Each item is a capability/pricing DTO (no provider entries or internal Mongo IDs beyond what the DTO exposes).
 
-Response:
+### GET /api/management/models/active
+
+Requires `models:read`.
+
+Lists **active** models only.
+
+Response shape (both list endpoints):
 
 ```json
 {
@@ -101,8 +109,8 @@ Response:
       "modalities": { "input": ["text"], "output": ["text"] },
       "status": "ga",
       "price": {
-        "inputMinorPerMillion": 300,
-        "outputMinorPerMillion": 1200
+        "inputUnitsPerMillion": 300,
+        "outputUnitsPerMillion": 1200
       },
       "currency": "USD",
       "active": true
@@ -111,13 +119,13 @@ Response:
 }
 ```
 
-Provider entries and internal IDs are not included. This is a capability/pricing view for integrators.
-
-### GET /api/management/models/:aliasId
+### GET /api/management/models/:id
 
 Requires `models:read`.
 
-Returns one model by customer-facing alias. Inactive or missing aliases return `404 not_found`.
+Returns one model capability DTO by **Mongo ObjectId** (not alias). Invalid or missing id → `404 not_found`.
+
+To resolve by customer-facing alias, list models and match `aliasId`.
 
 ## Customers (read)
 
@@ -130,7 +138,7 @@ Query parameters:
 - `limit` - default 50, max 500.
 - `skip` - default 0.
 - `status` - optional `active`, `suspended`, or `closed`.
-- `q` - optional search on name or email (case-insensitive regex), max 160 chars.
+- `q` - optional search on name or email (case-insensitive), max 160 chars.
 
 Response:
 
@@ -143,7 +151,11 @@ Response:
       "externalId": "cus_123",
       "name": "Acme Customer",
       "email": "customer@example.com",
-      "balance": { "amountMinor": 5000, "currency": "USD" },
+      "balance": {
+        "amountUnits": 5000,
+        "reservedUnits": 0,
+        "currency": "USD"
+      },
       "status": "active",
       "metadata": {},
       "createdAt": "2026-01-01T00:00:00.000Z",
@@ -156,24 +168,13 @@ Response:
 
 If the key lacks `balances:read`, each item omits `balance`.
 
-### GET /api/management/customers/lookup?email=
-
-Requires `customers:read`.
-
-First-class email lookup. Email is matched lowercased and **always org-scoped**. Same email in another org returns `404`.
-
-```http
-GET /api/management/customers/lookup?email=customer%40example.com
-Authorization: Bearer tp_mgmt_...
-```
-
-Returns one customer object (balance redacted without `balances:read`) or `404 not_found`.
+There is **no** dedicated email lookup route. Use `q=` or list/filter clientside.
 
 ### GET /api/management/customers/:id
 
 Requires `customers:read`.
 
-Returns one customer in the key's organization. Invalid ObjectId or missing customer → `404 not_found`.
+Returns one customer in the key's organization. Invalid ObjectId or missing customer → `404 not_found`. Balance redacted without `balances:read`.
 
 ### GET /api/management/customers/:id/subscription
 
@@ -190,98 +191,19 @@ Returns the customer's **active** subscription plus plan document.
 
 `404 not_found` if no active subscription exists. `plan` may be `null` if the plan row is missing.
 
-## Customers (write)
+### GET /api/management/customers/:id/limits
 
-### POST /api/management/customers
+Requires `customers:read`.
 
-Requires `customers:write`. Non-zero `startingBalance` also requires `balances:write`.
+Returns `{ "items": [ ... ] }` of customer-specific rate-limit override documents.
 
-Request:
+### GET /api/management/customers/:id/budgets
 
-```json
-{
-  "externalId": "cus_123",
-  "name": "Acme Customer",
-  "email": "customer@example.com",
-  "startingBalance": {
-    "amountMinor": 5000,
-    "currency": "USD"
-  },
-  "metadata": {
-    "source": "billing-system"
-  }
-}
-```
+Requires `customers:read`.
 
-Fields:
+Returns `{ "items": [ ... ] }` of customer budget documents.
 
-- `name` - required, 1 to 160 chars.
-- `externalId` - optional, max 128.
-- `email` - optional; stored lowercased.
-- `startingBalance` - optional money object; default zero USD.
-- `metadata` - optional string-keyed map.
-
-Behavior:
-
-- Status is always `active` on create.
-- Duplicate `externalId` or `email` within the org → `409 duplicate_external_id_or_email`.
-- Non-zero opening balance inserts a `topup` ledger row in the same transaction; note includes management key prefix provenance.
-- Missing `balances:write` with non-zero starting balance → `403` with `reason: "missing_scope"` and `scope: "balances:write"`.
-
-Response `201`: full customer document.
-
-### PATCH /api/management/customers/:id
-
-Requires `customers:write`.
-
-Partial update. Body fields:
-
-- `externalId` (nullable)
-- `name`
-- `email` (nullable; lowercased)
-- `status` - `active` | `suspended` | `closed`
-- `metadata`
-
-Duplicate external ID/email within org → `409 duplicate_external_id_or_email`.
-
-Prefer `POST .../status` for explicit status transitions in automation/audit-friendly flows.
-
-### POST /api/management/customers/:id/status
-
-Requires `customers:write`.
-
-```json
-{
-  "status": "suspended"
-}
-```
-
-Allowed values: `active`, `suspended`, `closed`.
-
-Returns the updated customer.
-
-## Balances
-
-### GET /api/management/customers/:id/balance
-
-Requires `balances:read`.
-
-```json
-{
-  "customer": {
-    "_id": "66f...",
-    "name": "Acme Customer",
-    "email": "customer@example.com",
-    "status": "active"
-  },
-  "balance": {
-    "amountMinor": 5000,
-    "currency": "USD"
-  }
-}
-```
-
-### GET /api/management/customers/:id/balance-history
+### GET /api/management/customers/:id/balance/history
 
 Requires `balances:read`.
 
@@ -299,13 +221,83 @@ Returns ledger rows newest first:
 }
 ```
 
+Balance is also available on the customer document when the key has `balances:read` (there is no separate `GET .../balance` endpoint).
+
+## Customers (write)
+
+### POST /api/management/customers
+
+Requires `customers:write`.
+
+Request:
+
+```json
+{
+  "externalId": "cus_123",
+  "name": "Acme Customer",
+  "email": "customer@example.com",
+  "metadata": {
+    "source": "billing-system"
+  }
+}
+```
+
+Fields:
+
+- `name` - required, 1 to 160 chars.
+- `externalId` - optional, max 128.
+- `email` - optional; stored lowercased.
+- `metadata` - optional string-keyed map.
+
+Behavior:
+
+- Status is always `active` on create.
+- Balance always starts at `{ "amountUnits": 0, "reservedUnits": 0, "currency": "USD" }`.
+- `startingBalance` is **rejected** (strict body). Credit via `POST .../balance` after create.
+- Duplicate `externalId` or `email` within the org → `409 duplicate_external_id_or_email`.
+
+Response `201`: customer document (`balance` redacted unless key also has `balances:read`).
+
+### PATCH /api/management/customers/:id
+
+Requires `customers:write`.
+
+Partial update. Body fields:
+
+- `externalId` (nullable)
+- `name`
+- `email` (nullable; lowercased)
+- `status` - `active` | `suspended` | `closed`
+- `metadata`
+
+Use this endpoint for status transitions (there is no separate `POST .../status` route).
+
+Duplicate external ID/email within org → `409 duplicate_external_id_or_email`.
+
+### DELETE /api/management/customers/:id
+
+Requires `customers:write`.
+
+Soft-closes the customer (`status: "closed"`).
+
+Response:
+
+```json
+{
+  "ok": true,
+  "status": "closed"
+}
+```
+
+## Balances
+
 ### POST /api/management/customers/:id/balance
 
 Requires `balances:write`.
 
 ```json
 {
-  "amountMinor": 2500,
+  "amountUnits": 2500,
   "currency": "USD",
   "reason": "topup",
   "note": "Invoice #1042"
@@ -314,15 +306,15 @@ Requires `balances:write`.
 
 Fields:
 
-- `amountMinor` - required integer (positive or negative).
+- `amountUnits` - required integer (positive or negative).
 - `currency` - required uppercase 3-letter code.
 - `reason` - `topup` (default), `adjustment`, or `refund`.
-- `note` - optional, max 280 chars. TokenPanel appends `via mgmt key <prefix>` for audit.
+- `note` - optional, max 280 chars. TokenPanel appends management-key provenance for audit.
 
 Rules:
 
 - Currency must match existing non-zero balance → else `409 currency_mismatch` with `balanceCurrency` and `requestCurrency`.
-- Empty wallet (`amountMinor: 0`) may adopt a new currency.
+- Empty wallet (`amountUnits: 0`) may adopt a new currency.
 - Ledger insert and balance update run in one transaction.
 
 Response `201`:
@@ -334,13 +326,15 @@ Response `201`:
 }
 ```
 
+`customer.balance` is redacted unless the key also has `balances:read`.
+
 ## Plans and subscriptions
 
 ### GET /api/management/plans
 
 Requires `plans:read`.
 
-Lists **active** subscription plans in the organization, sorted by name.
+Lists subscription plans in the organization.
 
 ```json
 {
@@ -348,7 +342,13 @@ Lists **active** subscription plans in the organization, sorted by name.
 }
 ```
 
-### POST /api/management/customers/:id/subscribe
+### GET /api/management/plans/:id
+
+Requires `plans:read`.
+
+Returns one plan by Mongo ObjectId. Missing → `404 not_found`.
+
+### POST /api/management/customers/:id/subscription
 
 Requires `subscriptions:write`.
 
@@ -386,16 +386,16 @@ Aggregates usage records by model alias:
 {
   "totalRequests": 12,
   "totalTokens": 25000,
-  "totalCostMinor": 400,
-  "totalPriceMinor": 900,
+  "totalCostUnits": 400,
+  "totalPriceUnits": 900,
   "currency": "USD",
   "byModel": [
     {
       "modelAliasId": "default-chat",
       "requests": 12,
       "tokens": 25000,
-      "costMinor": 400,
-      "priceMinor": 900
+      "costUnits": 400,
+      "priceUnits": 900
     }
   ]
 }
@@ -464,11 +464,11 @@ curl http://localhost:3000/v1/chat/completions \
 BASE=http://localhost:3000
 MGMT_KEY="tp_mgmt_..."
 
-# Lookup customer
-curl "$BASE/api/management/customers/lookup?email=customer%40example.com" \
+# List / search customers (org-scoped)
+curl "$BASE/api/management/customers?q=customer%40example.com" \
   -H "Authorization: Bearer $MGMT_KEY"
 
-# Create customer with zero balance
+# Create customer (always zero balance)
 curl "$BASE/api/management/customers" \
   -H "Authorization: Bearer $MGMT_KEY" \
   -H "Content-Type: application/json" \
@@ -483,11 +483,17 @@ curl "$BASE/api/management/customers/$CUSTOMER_ID/balance" \
   -H "Authorization: Bearer $MGMT_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "amountMinor": 5000,
+    "amountUnits": 5000,
     "currency": "USD",
     "reason": "topup",
     "note": "Prepaid credit"
   }'
+
+# Suspend via PATCH
+curl -X PATCH "$BASE/api/management/customers/$CUSTOMER_ID" \
+  -H "Authorization: Bearer $MGMT_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "status": "suspended" }'
 ```
 
 ---
@@ -498,12 +504,16 @@ The Admin API powers the admin panel and full operator setup. It uses **admin or
 
 Most write routes require organization role `admin`. Read access varies by route. The active organization is carried by the JWT. Use `POST /admin/organizations/switch` to switch and receive a new JWT.
 
-## Roles
+## Roles and panel permissions
 
 Roles are per organization membership:
 
-- `admin` - can create, update, and delete operational resources.
-- `member` - can read many operational resources but cannot perform admin-only mutations.
+- `admin` - holds all panel permissions for the organization.
+- `member` - holds an explicit panel-permission allow-list (for example `customers:read`, `balances:write`, `management_keys:write`).
+
+Route gates use panel permissions (`requirePermission`). Admin role passes every permission check. Members need the matching permission.
+
+When a member creates or updates a management API key, they may only grant management scopes for which they hold the corresponding panel permission (`canGrantManagementScopes`). Admins can grant any scope.
 
 The active organization is carried by the JWT. Use `POST /admin/organizations/switch` to switch and receive a new JWT.
 
@@ -1026,8 +1036,8 @@ Response:
       "modalities": { "input": ["text"], "output": ["text"] },
       "status": "ga",
       "cost": {
-        "inputMinorPerMillion": 15,
-        "outputMinorPerMillion": 60
+        "inputUnitsPerMillion": 15,
+        "outputUnitsPerMillion": 60
       }
     }
   ]
@@ -1081,8 +1091,8 @@ Request:
   },
   "status": "ga",
   "price": {
-    "inputMinorPerMillion": 300,
-    "outputMinorPerMillion": 1200
+    "inputUnitsPerMillion": 300,
+    "outputUnitsPerMillion": 1200
   },
   "marginBps": 0,
   "currency": "USD",
@@ -1122,8 +1132,8 @@ Request example:
   "displayName": "Default Chat v2",
   "active": true,
   "price": {
-    "inputMinorPerMillion": 250,
-    "outputMinorPerMillion": 1000
+    "inputUnitsPerMillion": 250,
+    "outputUnitsPerMillion": 1000
   }
 }
 ```
@@ -1166,8 +1176,8 @@ Request:
   "priority": 1,
   "active": true,
   "price": {
-    "inputMinorPerMillion": 300,
-    "outputMinorPerMillion": 1500
+    "inputUnitsPerMillion": 300,
+    "outputUnitsPerMillion": 1500
   }
 }
 ```
@@ -1206,7 +1216,8 @@ Response:
       "name": "Acme Customer",
       "email": "customer@example.com",
       "balance": {
-        "amountMinor": 5000,
+        "amountUnits": 5000,
+        "reservedUnits": 0,
         "currency": "USD"
       },
       "status": "active",
@@ -1221,7 +1232,7 @@ Response:
 
 ### POST /admin/customers
 
-Requires admin role.
+Requires `customers:write` (admins have all permissions).
 
 Request:
 
@@ -1230,15 +1241,13 @@ Request:
   "externalId": "cus_123",
   "name": "Acme Customer",
   "email": "customer@example.com",
-  "startingBalance": {
-    "amountMinor": 5000,
-    "currency": "USD"
-  },
   "metadata": {
     "planSource": "import"
   }
 }
 ```
+
+Customers always start at zero balance. Credit with `POST /admin/customers/:id/balance`. `startingBalance` is rejected.
 
 Errors:
 
@@ -1290,7 +1299,7 @@ Request:
 
 ```json
 {
-  "amountMinor": 2500,
+  "amountUnits": 2500,
   "currency": "USD",
   "reason": "topup",
   "note": "Manual prepaid credit"
@@ -1303,7 +1312,7 @@ Reasons:
 - `adjustment`
 - `refund`
 
-`amountMinor` can be positive or negative.
+`amountUnits` can be positive or negative.
 
 Response `201`:
 
@@ -1314,7 +1323,7 @@ Response `201`:
 }
 ```
 
-### GET /admin/customers/:id/balance-history
+### GET /admin/customers/:id/balance/history
 
 Query parameters:
 
@@ -1323,7 +1332,7 @@ Query parameters:
 
 Returns balance adjustments sorted newest first.
 
-### POST /admin/customers/:id/subscribe
+### POST /admin/customers/:id/subscription
 
 Requires admin role. Creates an active subscription for a customer.
 
@@ -1339,7 +1348,7 @@ Rules:
 
 - Plan must exist in active organization.
 - Plan must be active.
-- Customer must not already have an active or trialing subscription.
+- Customer must not already have an active subscription.
 
 Errors:
 
@@ -1349,7 +1358,7 @@ Errors:
 
 ### GET /admin/customers/:id/subscription
 
-Returns active or trialing subscription plus plan.
+Returns active subscription plus plan.
 
 Response:
 
@@ -1360,7 +1369,7 @@ Response:
 }
 ```
 
-Returns `404 not_found` if no active/trialing subscription exists.
+Returns `404 not_found` if no active subscription exists.
 
 ### GET /admin/customers/:id/usage
 
@@ -1377,16 +1386,16 @@ Response:
 {
   "totalRequests": 12,
   "totalTokens": 25000,
-  "totalCostMinor": 400,
-  "totalPriceMinor": 900,
+  "totalCostUnits": 400,
+  "totalPriceUnits": 900,
   "currency": "USD",
   "byModel": [
     {
       "modelAliasId": "default-chat",
       "requests": 12,
       "tokens": 25000,
-      "costMinor": 400,
-      "priceMinor": 900
+      "costUnits": 400,
+      "priceUnits": 900
     }
   ]
 }
@@ -1411,13 +1420,13 @@ Request:
   "name": "Starter",
   "description": "Starter API plan",
   "price": {
-    "amountMinor": 2900,
+    "amountUnits": 2900,
     "currency": "USD"
   },
   "interval": "month",
   "intervalCount": 1,
   "includedCredit": {
-    "amountMinor": 1000,
+    "amountUnits": 1000,
     "currency": "USD"
   },
   "includedTokens": 1000000,
@@ -1470,6 +1479,10 @@ Customer API keys authenticate public `/v1/*` calls. Raw key is returned only on
 Query parameters:
 
 - `customerId` - optional filter.
+- `limit` - default 50, max 500.
+- `skip` - default 0.
+
+Response includes `items` and `total`. Callers without `customers:read` may receive redacted customer linkage on items.
 
 Response:
 
@@ -1581,7 +1594,7 @@ Response:
 
 Management API keys (`tp_mgmt_...`) authenticate the server-to-server surface under `/api/management/*` and optional `/v1/*` calls with `chat:write`.
 
-Lifecycle is **admin-only** in the active organization. Members cannot list, create, read, update, or revoke management keys.
+Lifecycle requires `management_keys:read` / `management_keys:write` panel permissions. Admins have both. Members need those permissions, and may only attach scopes they are allowed to grant.
 
 Keys are org-scoped, not customer-scoped. The full secret is returned **once** on create. TokenPanel stores only the prefix and SHA-256 hash.
 
@@ -1710,23 +1723,6 @@ Response:
 }
 ```
 
-### GET /admin/management-keys/__scopes/meta
-
-Returns human-readable scope metadata for UIs and docs.
-
-Response:
-
-```json
-{
-  "items": [
-    {
-      "scope": "models:read",
-      "group": "Models",
-      "description": "List models and read capabilities / pricing."
-    }
-  ]
-}
-```
 
 ## Invites
 

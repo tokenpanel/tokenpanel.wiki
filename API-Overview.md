@@ -293,10 +293,22 @@ Not currently documented as supported:
 GET /health
 ```
 
-Response:
+When MongoDB is reachable:
 
 ```json
 {
   "status": "ok"
+}
+```
+
+When MongoDB is unreachable:
+
+```http
+503
+```
+
+```json
+{
+  "status": "unavailable"
 }
 ```
