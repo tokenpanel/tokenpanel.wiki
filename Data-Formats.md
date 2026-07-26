@@ -160,6 +160,29 @@ Fields:
 - `temperature` - model accepts temperature control.
 - `attachment` - model supports attachments or non-text input.
 
+## Model metadata
+
+Operators attach a string key/value map to a model via admin `POST`/`PATCH /admin/models`. It is returned as `metadata` on the management model reads (`/api/management/models`, `/api/management/models/active`, `/api/management/models/:id`) so management-key consumers can surface product information (e.g. `intelligence`, `modelCost`).
+
+```json
+{
+  "metadata": {
+    "intelligence": "high",
+    "modelCost": "tier-2"
+  }
+}
+```
+
+Constraints:
+
+- Values must be strings, max 2000 characters each.
+- Max 50 entries.
+- Keys are 1-80 characters after trim, no control characters, no leading `$`.
+- Reserved keys rejected: `__proto__`, `prototype`, `constructor`.
+- Defaults to `{}` when unset.
+
+The public OpenAI-compatible `GET /v1/models` does **not** include metadata; it returns the fixed OpenAI model object shape only.
+
 ## Model status
 
 Allowed values:

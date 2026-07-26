@@ -113,11 +113,31 @@ Response shape (both list endpoints):
         "outputUnitsPerMillion": 1200
       },
       "currency": "USD",
-      "active": true
+      "active": true,
+      "metadata": {
+        "intelligence": "high",
+        "modelCost": "tier-2"
+      }
     }
   ]
 }
 ```
+
+Fields:
+
+- `aliasId` - customer-facing model alias (same value as `id` on `GET /v1/models`).
+- `displayName` - human-readable name.
+- `description` - optional description, or `null`.
+- `reasoning`, `toolCall`, `structuredOutput`, `temperature`, `attachment` - capability flags. See [Data Formats](Data-Formats#model-capabilities).
+- `limits` - context/input/output token caps. See [Data Formats](Data-Formats#model-limits).
+- `modalities` - supported input/output modalities.
+- `status` - `alpha` | `beta` | `deprecated` | `ga`.
+- `price` - token price schedule (integer currency units per 1M tokens).
+- `currency` - uppercase ISO 4217 code.
+- `active` - whether the model is active.
+- `metadata` - operator-defined string key/value map (may be empty). Exposed so management-key consumers can read product information such as `intelligence` or `modelCost`. Constraints: see [Data Formats](Data-Formats#model-metadata).
+
+Omitted from this DTO: provider `entries`, `marginBps`, Mongo IDs, and timestamps.
 
 ### GET /api/management/models/:id
 
@@ -1112,6 +1132,7 @@ Important fields:
 - `entries[].price` - optional price override.
 - `price` - default customer price for this model.
 - `currency` - uppercase 3-letter code.
+- `metadata` - optional string key/value map, returned on management model reads. Max 50 entries; see [Data Formats](Data-Formats#model-metadata).
 
 Errors:
 
