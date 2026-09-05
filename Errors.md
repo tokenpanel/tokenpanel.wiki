@@ -195,21 +195,12 @@ Common conflict/error codes:
 | Code | Status | When |
 | --- | --- | --- |
 | `duplicate_external_id_or_email` | 409 | Customer create/update collision in org |
-| `currency_mismatch` | 409 | Balance write currency differs from non-zero wallet |
+| `idempotency_key_reused` | 409 | Idempotency-Key replayed with a different balance operation |
+| `invalid_idempotency_key` | 400 | Idempotency-Key blank or longer than 128 chars |
 | `plan_not_found` | 404 | Subscribe with unknown plan |
 | `plan_not_active` | 409 | Subscribe to inactive plan |
 | `subscription_already_active` | 409 | Customer already has active subscription |
 | `insert_failed` | 500 | Unexpected insert failure |
-
-`currency_mismatch` includes:
-
-```json
-{
-  "error": "currency_mismatch",
-  "balanceCurrency": "USD",
-  "requestCurrency": "EUR"
-}
-```
 
 Validation failures typically return `400` from the route validator.
 

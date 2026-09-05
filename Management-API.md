@@ -158,7 +158,8 @@ Query parameters:
 - `limit` - default 50, max 500.
 - `skip` - default 0.
 - `status` - optional `active`, `suspended`, or `closed`.
-- `q` - optional search on name or email (case-insensitive), max 160 chars.
+- `q` - optional search on name or email (case-insensitive substring), max 160 chars.
+- `email` - optional **exact** email match. Validated and lowercased like stored customer emails (max 254 chars). Returns zero or one customer for an email-only lookup; combines (AND) with `status` and takes precedence over substring semantics when both `email` and `q` are given. Use this instead of `q` for machine lookups — `q` is capped at 160 chars while valid emails reach 254.
 
 Response:
 
@@ -188,7 +189,13 @@ Response:
 
 If the key lacks `balances:read`, each item omits `balance`.
 
-There is **no** dedicated email lookup route. Use `q=` or list/filter clientside.
+For an exact email lookup:
+
+```http
+GET /api/management/customers?email=customer@example.com
+```
+
+The match is scoped to the key's organization and is exact after lowercasing — `ada@example.com` does not match `ada@example.commerce`. Emails are unique per organization, so an email-only lookup returns at most one item.
 
 ### GET /api/management/customers/:id
 
@@ -317,7 +324,7 @@ Requires `balances:write`.
 
 ```json
 {
-  "amountUnits": 2500,
+  "amountMicros": 25000000,
   "currency": "USD",
   "reason": "topup",
   "note": "Invoice #1042"
@@ -326,18 +333,37 @@ Requires `balances:write`.
 
 Fields:
 
-- `amountUnits` - required integer (positive or negative).
-- `currency` - required uppercase 3-letter code.
+- `amountMicros` - required integer amount in micros (1 micro = 0.000001 currency unit; positive or negative).
+- `currency` - required uppercase 3-letter code; validated but **ignored for writes** (see below).
 - `reason` - `topup` (default), `adjustment`, or `refund`.
 - `note` - optional, max 280 chars. TokenPanel appends management-key provenance for audit.
 
 Rules:
 
-- Currency must match existing non-zero balance → else `409 currency_mismatch` with `balanceCurrency` and `requestCurrency`.
-- Empty wallet (`amountUnits: 0`) may adopt a new currency.
+- Organizations are **single-currency**: the adjustment uses the customer's existing balance currency (kept aligned with the org's default currency on create), so the request `currency` never causes a rejection.
 - Ledger insert and balance update run in one transaction.
 
-Response `201`:
+#### Optional idempotency (application-neutral)
+
+Send an `Idempotency-Key` header to make balance adjustments safe to retry:
+
+```http
+POST /api/management/customers/66f.../balance
+Idempotency-Key: order-8f14e45f
+Content-Type: application/json
+
+{ "amountMicros": 25000000, "reason": "topup", "note": "Invoice #1042" }
+```
+
+- The header is **optional**. Requests without it are independent operations.
+- The key is an **opaque string** supplied by the calling application (1-128 chars, non-blank). TokenPanel never parses or assigns meaning to its contents — no prefix or structure is required.
+- Keys are unique **within the organization** of the management key. Applications sharing an organization should choose distinct key namespaces (for example by prefixing with their own application identifier).
+- **Replay:** the same key with the same monetary operation — same customer, amount, effective currency, and reason — returns the original adjustment (`200`) without incrementing the balance again. Safe for sequential and concurrent retries.
+- **Conflict:** reusing a key with a *different* customer, amount, effective currency, or reason → `409 idempotency_key_reused`; balances are unchanged.
+- `note` is audit metadata and is **excluded from operation identity**: a retry may carry a different note and still receives the original adjustment (with the original note).
+- Malformed keys (blank, or longer than 128 chars) → `400 invalid_idempotency_key`.
+
+Response `200`:
 
 ```json
 {
@@ -349,6 +375,7 @@ Response `201`:
 `customer.balance` is redacted unless the key also has `balances:read`.
 
 ## Plans and subscriptions
+
 
 ### GET /api/management/plans
 
