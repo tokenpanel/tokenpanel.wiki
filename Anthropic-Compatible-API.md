@@ -320,27 +320,19 @@ See [Billing and Rate Limits](Billing-and-Rate-Limits).
 
 ## Error shape
 
-Anthropic-compatible errors use:
+Errors follow Anthropic's error contract, so Anthropic SDKs raise their usual exceptions:
 
 ```json
 {
   "type": "error",
   "error": {
-    "type": "invalid_request_error",
+    "type": "not_found_error",
+    "code": "model_not_found",
     "message": "Model 'default-chat' not found or inactive"
   }
 }
 ```
 
-Common public errors:
+`error.type` follows Anthropic's status table: `400 invalid_request_error`, `401 authentication_error`, `402 billing_error`, `403 permission_error`, `404 not_found_error`, `413 request_too_large`, `429 rate_limit_error`, `504 timeout_error`, other `5xx` `api_error`. `error.code` is TokenPanel's code (for example `insufficient_balance`, `provider_rejected`); `details` may carry extra context.
 
-- `400 invalid_request_error`
-- `401 unauthorized`
-- `402 billing_error`
-- `403 invalid_request_error`
-- `404 invalid_request_error`
-- `429 rate_limit_error`
-- `502 upstream_error`
-- `503 invalid_request_error`
-
-Rate-limited responses include `Retry-After` when available.
+Rate-limited responses include `Retry-After`. Every error carries `x-should-retry`, which the Anthropic SDKs obey. Mid-stream failures arrive as `event: error` with the same body. Messages are written by TokenPanel; the upstream provider's response is never forwarded. See [Errors](Errors).

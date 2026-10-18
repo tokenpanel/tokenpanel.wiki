@@ -55,6 +55,22 @@ Auth behavior:
 - Customer `tp_live_` keys on `/api/management/*` → `401` (not `403`), so callers cannot enumerate management endpoints.
 - Valid key missing a required scope → `403` `{ "error": "forbidden", "reason": "missing_scope" }` (resource existence is not leaked).
 
+### Error format and versions
+
+The bodies above and the error codes listed per route are **version 1**, which stays unchanged for existing integrations. Send `TokenPanel-Version: 2` to get the standard format instead:
+
+```json
+{
+  "error": {
+    "code": "missing_scope",
+    "message": "The API key is missing a required scope.",
+    "details": { "scope": "balances:write" }
+  }
+}
+```
+
+In version 2 every code has one fixed status, validation failures are `400 validation_error` with `details.issues`, and messages are written for people. Successful responses are the same in both versions. Code table and migration notes: [Errors](Errors).
+
 ## Scopes
 
 Scopes are an explicit allow-list. There are **no wildcards**. Grant only what each integration needs.
@@ -549,6 +565,8 @@ curl -X PATCH "$BASE/api/management/customers/$CUSTOMER_ID" \
 
 The Admin API powers the admin panel and full operator setup. It uses **admin or member JWTs**, not management API keys.
 
+Admin errors always use the standard format (`{ "error": { "code", "message", "details"? } }`, see [Errors](Errors)); the codes listed per route below are `error.code`. When a model provider or catalog source fails, admin responses also include `error.upstream` with the provider's HTTP status and redacted response body for debugging. That detail is never sent on `/v1/*` or `/api/management/*`.
+
 Most write routes require organization role `admin`. Read access varies by route. The active organization is carried by the JWT. Use `POST /admin/organizations/switch` to switch and receive a new JWT.
 
 ## Roles and panel permissions
@@ -630,9 +648,9 @@ Response `201`:
 
 Errors:
 
+- `400 validation_error` (`details.issues` per field)
 - `409 setup_already_complete`
 - `409 username_or_email_taken`
-- `422 validation_error`
 - `500 server_misconfigured`
 
 ### POST /admin/auth/login
@@ -675,8 +693,8 @@ Response:
 Errors:
 
 - `401 invalid_credentials`
-- `403 forbidden` with `message: "user disabled"`
-- `429 too_many_attempts`
+- `403 user_disabled`
+- `429 too_many_attempts` (with `Retry-After`)
 - `500 server_misconfigured`
 
 ### POST /admin/auth/logout
@@ -770,10 +788,10 @@ Errors:
 
 - `401 invalid_credentials`
 - `403 forbidden`
-- `404 invalid_or_expired`
+- `404 invite_not_found`
 - `409 username_or_email_taken`
-- `410 expired`
-- `429 too_many_attempts`
+- `410 invite_expired`
+- `429 too_many_attempts` (with `Retry-After`)
 
 ## Organizations
 
@@ -861,21 +879,26 @@ Response:
 
 Errors:
 
-- `403 forbidden` with `reason: "not_owner"`
+- `403 forbidden` with `details.reason: "not_owner"`
 - `409 last_org`
-- `409 org_not_empty`
+- `409 org_not_empty` with `details.counts`
 
 `org_not_empty` includes counts:
 
 ```json
 {
-  "error": "org_not_empty",
-  "counts": {
-    "providers": 1,
-    "customers": 2,
-    "models": 1,
-    "plans": 1,
-    "apiKeys": 3
+  "error": {
+    "code": "org_not_empty",
+    "message": "The organization still has data. Remove it before deleting the organization.",
+    "details": {
+      "counts": {
+        "providers": 1,
+        "customers": 2,
+        "models": 1,
+        "plans": 1,
+        "apiKeys": 3
+      }
+    }
   }
 }
 ```
@@ -985,7 +1008,7 @@ Fields:
 
 Errors:
 
-- `422 unknown_sdk_type`
+- `400 validation_error` (unknown `sdkType`)
 
 ### GET /admin/providers/:id
 
@@ -1037,8 +1060,8 @@ Response:
 
 Errors:
 
-- `422 unknown_sdk_type`
-- `502 upstream_error`
+- `400 validation_error` (unknown `sdkType`)
+- `502 provider_rejected` / `502 provider_unavailable` / `504 provider_timeout`, with `upstream` detail
 
 ### GET /admin/providers/:id/models
 
@@ -1094,7 +1117,7 @@ Response:
 Errors:
 
 - `404 not_found`
-- `502 upstream_error`
+- `502 provider_unavailable` (catalog source unreachable), with `upstream` detail
 
 ## Models
 
@@ -1163,7 +1186,7 @@ Important fields:
 
 Errors:
 
-- `400 provider_not_found`
+- `400 validation_error` ("Provider not found", issue path `entries.providerId`)
 
 ### GET /admin/models/:id
 
@@ -1209,7 +1232,7 @@ Request:
 
 Errors:
 
-- `400 entry_not_found`
+- `400 validation_error` ("Model entry not found: …", issue path `entries.id`)
 
 ### POST /admin/models/:id/entries
 
@@ -1236,7 +1259,7 @@ Requires admin role. Removes one provider entry.
 
 Errors:
 
-- `404 entry_not_found`
+- `404 not_found`
 - `409 last_entry`
 
 ## Customers
@@ -1599,7 +1622,7 @@ Store `key` immediately. TokenPanel stores only the hash and cannot show the ful
 
 Errors:
 
-- `400 invalid_customer_id`
+- `400 validation_error` (invalid `customerId`)
 - `404 customer_not_found`
 
 ### GET /admin/api-keys/:id
@@ -1728,7 +1751,7 @@ Store `key` immediately. TokenPanel cannot show the full secret later.
 
 Rare error:
 
-- `503 prefix_collision` - generation retries exhausted (extremely unlikely).
+- `500 internal_error` - key generation retries exhausted (extremely unlikely).
 
 ### GET /admin/management-keys/:id
 

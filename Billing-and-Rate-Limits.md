@@ -185,37 +185,44 @@ Customer balance shape:
 
 Balance checks require customer balance currency to match model currency.
 
-If balance is too low:
-
-```http
-402 Payment Required
-```
+If balance is too low, OpenAI-compatible routes return `429` (OpenAI has no `402`; this matches an OpenAI account out of quota) and `/v1/messages` returns `402 billing_error`. SDKs do not retry either (`x-should-retry: false`).
 
 OpenAI-compatible error:
+
+```http
+429 Too Many Requests
+x-should-retry: false
+```
 
 ```json
 {
   "error": {
-    "message": "Insufficient balance to complete request",
-    "type": "billing_error",
-    "code": "insufficient_balance",
-    "balanceUnits": 100,
-    "requiredUnits": 250,
-    "currency": "USD"
+    "message": "Insufficient balance to complete the request.",
+    "type": "insufficient_quota",
+    "param": null,
+    "code": "insufficient_quota",
+    "details": {
+      "balanceMicros": 100000,
+      "requiredMicros": 250000,
+      "currency": "USD"
+    }
   }
 }
 ```
 
-If currency differs:
+If currency differs (`400` on OpenAI-compatible routes, `402` on `/v1/messages`):
 
 ```json
 {
   "error": {
-    "message": "Customer balance currency does not match model currency",
+    "message": "The customer's balance currency does not match the model's currency.",
     "type": "invalid_request_error",
+    "param": null,
     "code": "currency_mismatch",
-    "balanceCurrency": "EUR",
-    "modelCurrency": "USD"
+    "details": {
+      "balanceCurrency": "EUR",
+      "modelCurrency": "USD"
+    }
   }
 }
 ```
@@ -285,19 +292,23 @@ OpenAI-compatible:
 ```http
 429 Too Many Requests
 Retry-After: 60
+x-should-retry: true
 ```
 
 ```json
 {
   "error": {
-    "message": "Rate limit exceeded: tokens cap 100000 in 86400s window",
+    "message": "Rate limit exceeded. Retry after the time given in Retry-After.",
     "type": "rate_limit_error",
-    "code": "rate_limited",
-    "retryAfterSeconds": 60,
-    "dimension": "tokens",
-    "cap": 100000,
-    "current": 99000,
-    "windowSeconds": 86400
+    "param": null,
+    "code": "rate_limit_exceeded",
+    "details": {
+      "retryAfterSeconds": 60,
+      "dimension": "tokens",
+      "cap": 100000,
+      "current": 99000,
+      "windowSeconds": 86400
+    }
   }
 }
 ```
@@ -307,6 +318,7 @@ Anthropic-compatible:
 ```http
 429 Too Many Requests
 Retry-After: 60
+x-should-retry: true
 ```
 
 ```json
@@ -314,12 +326,15 @@ Retry-After: 60
   "type": "error",
   "error": {
     "type": "rate_limit_error",
-    "message": "Rate limit exceeded: tokens cap 100000 in 86400s window",
-    "retryAfterSeconds": 60,
-    "dimension": "tokens",
-    "cap": 100000,
-    "current": 99000,
-    "windowSeconds": 86400
+    "code": "rate_limited",
+    "message": "Rate limit exceeded. Retry after the time given in Retry-After.",
+    "details": {
+      "retryAfterSeconds": 60,
+      "dimension": "tokens",
+      "cap": 100000,
+      "current": 99000,
+      "windowSeconds": 86400
+    }
   }
 }
 ```

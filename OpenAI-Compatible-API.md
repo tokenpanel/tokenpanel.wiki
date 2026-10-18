@@ -94,8 +94,8 @@ Fields:
 
 ### Errors
 
-- `401` - missing, invalid, revoked, or throttled API key.
-- `403` - customer missing or not active (customer keys); missing management scope (management keys).
+- `401 invalid_api_key` - missing, invalid, revoked, or throttled API key.
+- `403 customer_inactive` (customer keys) or `403 missing_scope` (management keys).
 
 ## POST /v1/chat/completions
 
@@ -396,31 +396,31 @@ See [Billing and Rate Limits](Billing-and-Rate-Limits).
 
 ## Error shape
 
-OpenAI-compatible errors use:
+Errors follow OpenAI's error contract, so OpenAI SDKs raise their usual exceptions (`BadRequestError`, `AuthenticationError`, `NotFoundError`, `RateLimitError`, `InternalServerError`, …):
 
 ```json
 {
   "error": {
     "message": "Model 'default-chat' not found or inactive",
     "type": "invalid_request_error",
+    "param": null,
     "code": "model_not_found"
   }
 }
 ```
 
-Common public errors:
+Common errors:
 
-- `400 invalid_request`
-- `401 unauthorized`
-- `402 insufficient_balance`
-- `402 currency_mismatch`
-- `403 model_not_allowed`
+- `400 validation_error` (`param` names the field)
+- `401 invalid_api_key`
+- `403 model_not_allowed`, `403 customer_inactive`, `403 missing_scope`
 - `404 model_not_found`
-- `429 rate_limited`
-- `502 upstream_error`
-- `502 provider_unavailable`
-- `502 adapter_missing`
-- `502 all_providers_failed`
-- `503 no_active_entries`
+- `429 rate_limit_exceeded` (with `Retry-After`)
+- `429 insufficient_quota` (customer balance too low; OpenAI has no `402`)
+- `502 provider_rejected`, `502 provider_unavailable`, `502 all_providers_failed`
+- `503 no_active_providers`
+- `504 provider_timeout`
+
+Every error carries `x-should-retry`, which the OpenAI SDKs obey, so only temporary failures are retried. Messages are written by TokenPanel; the upstream provider's response is never forwarded. Mid-stream failures arrive as a final `data: {"error":{…}}` event. Full code table: [Errors](Errors).
 
 Rate-limited responses include `Retry-After` when available.

@@ -96,6 +96,15 @@ Streaming responses use Server-Sent Events:
 Content-Type: text/event-stream
 ```
 
+## Errors and API versions
+
+- `/v1/*` follows the OpenAI and Anthropic error contracts (status codes, error types, body shape, streaming error events, retry headers) with TokenPanel-written messages. Any SDK built for those APIs handles TokenPanel errors without extra configuration. There is no versioning on `/v1`.
+- The Management API (`/api/management/*`) keeps its original (version 1) error responses so live integrations never break. Send `TokenPanel-Version: 2` to opt into the standard error format; any other value returns `400 unsupported_api_version`, and the response echoes the version in effect. Only error responses differ between versions.
+- The Admin API (`/admin/*`) always uses the standard format.
+- Upstream provider output never reaches `/v1` or Management API clients.
+
+Details and the full code table: [Errors](Errors).
+
 ## Auth summary
 
 | Surface | Header | Credential | Used by |
@@ -107,35 +116,28 @@ Content-Type: text/event-stream
 
 ## Public API auth behavior
 
-Invalid, missing, revoked, malformed, or throttled customer or management API keys return:
+Errors use the OpenAI format on `/v1/models` and `/v1/chat/completions`, and the Anthropic format on `/v1/messages`.
 
-```http
-401 Unauthorized
-```
+Invalid, missing, revoked, malformed, or throttled customer or management API keys return `401` (OpenAI SDKs raise `AuthenticationError`):
 
 ```json
 {
-  "error": "unauthorized"
+  "error": {
+    "message": "Missing or invalid credentials.",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": "invalid_api_key"
+  }
 }
 ```
 
-If throttled, response may include `Retry-After`.
+If throttled, the response includes `Retry-After`.
 
-Missing or inactive customer (customer-key path) returns:
-
-```http
-403 Forbidden
-```
-
-```json
-{
-  "error": "forbidden"
-}
-```
-
-Management keys on `/v1/*` without required scopes (for example missing `chat:write`) return `403` with a missing-scope style error in the OpenAI or Anthropic error envelope.
+An inactive customer returns `403` with code `customer_inactive`. A management key on `/v1/*` without the required scope (for example `chat:write`) returns `403` with code `missing_scope`.
 
 ## Management API auth behavior (`/api/management/*`)
+
+Version 1 responses are shown below. With `TokenPanel-Version: 2` they are `401 unauthorized` and `403 missing_scope` (with `details.scope`) in the standard `{ "error": { "code", "message" } }` envelope.
 
 Missing, invalid, revoked, or customer (`tp_live_`) keys return:
 
@@ -164,6 +166,8 @@ Valid management key missing a required scope returns:
 
 ## Admin API auth behavior (`/admin/*`)
 
+The Admin API always uses the standard error format.
+
 Missing or invalid admin JWT returns:
 
 ```http
@@ -172,32 +176,32 @@ Missing or invalid admin JWT returns:
 
 ```json
 {
-  "error": "unauthorized"
+  "error": {
+    "code": "unauthorized",
+    "message": "Missing or invalid credentials."
+  }
 }
 ```
 
-Disabled user returns:
-
-```http
-403 Forbidden
-```
+Disabled user returns `403` with code `user_disabled`:
 
 ```json
 {
-  "error": "forbidden",
-  "reason": "user_disabled"
+  "error": {
+    "code": "user_disabled",
+    "message": "This user account is disabled."
+  }
 }
 ```
 
-Admin-only endpoints return:
-
-```http
-403 Forbidden
-```
+Missing role or panel permission returns `403` with code `forbidden` and a specific message:
 
 ```json
 {
-  "error": "forbidden"
+  "error": {
+    "code": "forbidden",
+    "message": "Missing required permission"
+  }
 }
 ```
 

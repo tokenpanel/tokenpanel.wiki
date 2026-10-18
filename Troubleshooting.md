@@ -126,13 +126,22 @@ Retry-After: <seconds>
 
 Wait before retrying. Check credentials before retrying repeatedly.
 
+## Reading error responses
+
+Public API (`/v1/*`) errors use the OpenAI or Anthropic error format; the code is `error.code`. Management API examples below show its version 1 format; clients sending `TokenPanel-Version: 2`, and the Admin API, get `{"error":{"code":"…","message":"…"}}`. See [Errors](Errors).
+
 ## Public API returns unauthorized
 
-Response:
+Response (`401`, OpenAI format):
 
 ```json
 {
-  "error": "unauthorized"
+  "error": {
+    "message": "Missing or invalid credentials.",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": "invalid_api_key"
+  }
 }
 ```
 
@@ -186,15 +195,9 @@ curl "$BASE/admin/management-keys/$KEY_ID" \
 
 Customers always start at zero balance. Funding requires `balances:write` on `POST /api/management/customers/:id/balance` (or the admin balance endpoint). `startingBalance` on create is rejected.
 
-## Public API returns forbidden
+## Public API returns customer_inactive
 
-Response:
-
-```json
-{
-  "error": "forbidden"
-}
-```
+Response (`403`): `error.code` is `customer_inactive`.
 
 Common causes:
 
@@ -244,6 +247,8 @@ Fix:
 
 ## Public API returns insufficient_balance
 
+OpenAI-compatible routes return `429` with `code: insufficient_quota` (OpenAI has no `402`); `/v1/messages` returns `402 billing_error`. Neither is retried by SDKs (`x-should-retry: false`).
+
 Cause: preflight estimated spend exceeds customer balance.
 
 Fix:
@@ -265,7 +270,7 @@ Fix:
 
 ## Public API returns rate_limited
 
-Response includes details:
+OpenAI-compatible `code` is `rate_limit_exceeded`. The response includes `Retry-After` and, under `error.details`:
 
 ```json
 {
@@ -285,6 +290,12 @@ Fix:
 - Reduce prompt size or completion cap.
 - Use a different key/customer only if that matches your business rules.
 
+## Public API returns a provider error
+
+Applications never see why the provider failed: they get `provider_rejected`, `provider_unavailable`, `all_providers_failed`, `provider_protocol` or `provider_timeout` with TokenPanel's message. This is deliberate: provider responses can contain account details or prompts.
+
+To see the provider's actual reason, reproduce the call in the admin **Playground** with the same model. The error panel shows the provider's HTTP status and its response message (from the Admin API `upstream` field). Admin API responses for provider discovery and catalog sources include the same `upstream` detail.
+
 ## Public API returns all_providers_failed
 
 Cause: every active provider entry failed.
@@ -303,7 +314,9 @@ For OpenAI-compatible providers, base URL usually ends in `/v1`.
 
 For Anthropic-compatible providers, base URL usually ends in `/v1`.
 
-## Public API returns no_active_entries
+## Public API returns no_active_providers
+
+Returned as `503`.
 
 Cause: model exists, but no active provider entries are configured.
 
@@ -330,10 +343,10 @@ Common causes:
 
 Fix:
 
+- Read the error's `upstream` field (provider HTTP status and redacted response body); the admin panel shows its message.
 - Test provider key directly against upstream.
 - Confirm `baseUrl`.
 - Confirm adapter: `GET /admin/providers/adapters`.
-- Check API logs for upstream status and body excerpt.
 
 ## Admin route returns forbidden
 
